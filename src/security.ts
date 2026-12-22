@@ -1684,9 +1684,15 @@ export async function recoverPin(
   const bucket = await attemptBucket("recovery", ip);
   await claimAttempt(kv, bucket);
   const cleanCode = code.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  let consumed = false;
-  for (let attempt = 0; attempt < 5 && !consumed; attempt++) {
-    const authRaw = await kv.read(KEYS.auth);
+  // Klaim atomik auth + sesi + audit dalam satu transaksi:
+  // kode pemulihan hanya hangus bila sesi pemulihan ikut terbit,
+  // seluruh sesi lama ikut dicabut, dan jejak audit ikut tercatat.
+  const recoveryToken = randomHex(32);
+  const recoveryTokenHash = await sha256Hex(recoveryToken);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const [authRaw, sessionsRaw, auditRaw] = await Promise.all([
+      kv.read(KEYS.auth), kv.read(KEYS.sessions), kv.read(KEYS.audit),
+    ]);
     let auth: AuthStore = {};
     try {
       auth = asRecord(JSON.parse(authRaw || "{}")) as AuthStore;
@@ -1708,29 +1714,35 @@ export async function recoverPin(
       throw new Error("Kode pemulihan tidak cocok.");
     }
     const nextAuth = pickAuth(auth);
-    delete nextAuth.recovery; // sekali pakai, hangus sebelum sesi terbit
-    consumed = kv.writeIfUnchanged
-      ? await kv.writeIfUnchanged(KEYS.auth, authRaw, JSON.stringify(nextAuth))
-      : (await kv.write(KEYS.auth, JSON.stringify(nextAuth)), true);
+    delete nextAuth.recovery; // sekali pakai, hangus atomik bersama sesi
+    const now = Date.now();
+    const gen = Number(nextAuth.gen?.bidan) || 0;
+    const expiresAt = now + RECOVERY_SESSION_TTL_MS;
+    const recoverySession: SessionRecord = {
+      tokenHash: recoveryTokenHash,
+      role: "bidan",
+      scope: "recovery",
+      ...(gen ? { gen } : {}),
+      createdAt: now,
+      expiresAt,
+    };
+    const entry = {
+      ...serverAuditEntry("Keamanan", "Kode Pemulihan Dipakai", "Kode pemulihan terpakai; menunggu PIN Bidan baru dipasang"),
+      actorRole: "bidan", actor: "Bidan", receivedAt: new Date(now).toISOString(),
+    };
+    const claimed = await claimAll(kv, [
+      { key: KEYS.auth, expected: authRaw, value: JSON.stringify(nextAuth) },
+      { key: KEYS.sessions, expected: sessionsRaw, value: JSON.stringify(capSessions([recoverySession])) },
+      { key: KEYS.audit, expected: auditRaw, value: auditJson([entry, ...parseJsonArray(auditRaw)]) },
+    ]);
+    if (claimed) {
+      await settleAttempt(kv, bucket, true);
+      return { token: recoveryToken, expiresAt, role: "bidan", recovery: true };
+    }
+    await new Promise((r) => setTimeout(r, Math.random() * 4));
   }
-  if (!consumed) {
-    await releaseAttempt(kv, bucket);
-    throw new Error("Permintaan sedang ramai. Coba lagi sebentar.");
-  }
-  await settleAttempt(kv, bucket, true);
-  const authAfter = await readJson<AuthStore>(kv, KEYS.auth, {});
-  const session = await issueSession(kv, "bidan", {
-    scope: "recovery",
-    ttlMs: RECOVERY_SESSION_TTL_MS,
-    replaceAll: true,
-    gen: Number(authAfter.gen?.bidan) || 0,
-  });
-  await appendAudit(
-    kv,
-    [serverAuditEntry("Keamanan", "Kode Pemulihan Dipakai", "Kode pemulihan terpakai; menunggu PIN Bidan baru dipasang")],
-    "bidan",
-  );
-  return { ...session, role: "bidan", recovery: true };
+  await releaseAttempt(kv, bucket);
+  throw new Error("Permintaan sedang ramai. Coba lagi sebentar.");
 }
 
 // ---------------------------------------------------------- state klinik
@@ -5443,7 +5455,12 @@ export async function readSatusehatSecret(kv: Kv): Promise<string> {
   if (!stored) return "";
   if (!stored.startsWith(SECRET_ENC_PREFIX)) {
     if ((kv.secretKey ?? "").trim().length >= 32) {
-      await kv.write(KEYS.secret, await encryptSatusehatSecret(kv, stored));
+      const encrypted = await encryptSatusehatSecret(kv, stored);
+      if (kv.writeIfUnchanged) {
+        await kv.writeIfUnchanged(KEYS.secret, stored, encrypted);
+      } else {
+        await kv.write(KEYS.secret, encrypted);
+      }
     }
     return stored;
   }

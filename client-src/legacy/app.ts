@@ -1965,10 +1965,13 @@ window.TPMB_APP = (function () {
         renderCurrent();
       });
     } else if (pharmacyTab === 'opname') {
+      const escapeCssAttr = (val) => (globalThis.CSS && CSS.escape)
+        ? CSS.escape(String(val ?? ''))
+        : String(val ?? '').replace(/["\\\[\]]/g, '\\$&');
       document.querySelectorAll('.opn-phys').forEach((inp) => {
         inp.addEventListener('input', () => {
           const diff = Number(inp.value || 0) - Number(inp.dataset.sys || 0);
-          const badge = document.querySelector(`[data-diff-for="${inp.dataset.id}"]`);
+          const badge = document.querySelector(`[data-diff-for="${escapeCssAttr(inp.dataset.id)}"]`);
           if (badge) {
             badge.textContent = diff > 0 ? `+${diff}` : String(diff);
             badge.className = `opn-diff badge ${diff === 0 ? 'badge-muted' : diff > 0 ? 'badge-success' : 'badge-danger'}`;
@@ -1999,7 +2002,7 @@ window.TPMB_APP = (function () {
             if (physQty !== sysQty) {
               changes.push({
                 b, sysQty, physQty, diff: physQty - sysQty,
-                note: document.querySelector(`[data-note-for="${(globalThis.CSS && CSS.escape) ? CSS.escape(String(b.id)) : String(b.id).replace(/["\\\[\]]/g, '\\$&')}"]`)?.value.trim() || 'Penyesuaian Stock Opname'
+                note: document.querySelector(`[data-note-for="${escapeCssAttr(b.id)}"]`)?.value.trim() || 'Penyesuaian Stock Opname'
               });
             }
           });

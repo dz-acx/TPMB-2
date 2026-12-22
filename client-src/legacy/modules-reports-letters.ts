@@ -329,7 +329,7 @@
           <table class="letter-table">
             <tr><td width="180">Nama Bayi</td><td>: <strong>${esc(latestDel?.babyName || 'By. Ny. ' + patient.name)}</strong></td></tr>
             <tr><td>Jenis Kelamin</td><td>: ${latestDel?.babySex === 'L' ? 'Laki-laki' : latestDel?.babySex === 'P' ? 'Perempuan' : '-'}</td></tr>
-            <tr><td>Tanggal / Jam Lahir</td><td>: ${latestDel ? `${S.formatDateID(latestDel.date)} pukul ${esc(latestDel.time)} WIB` : '-'}</td></tr>
+            <tr><td>Tanggal / Jam Lahir</td><td>: ${latestDel ? `${S.formatDateID(latestDel.date)} pukul ${esc(latestDel.time)} WITA` : '-'}</td></tr>
             <tr><td>Berat / Panjang Lahir</td><td>: ${latestDel ? `${esc(latestDel.bb)} gram / ${esc(latestDel.pb)} cm` : '-'}</td></tr>
             <tr><td>Nama Ibu</td><td>: ${esc(patient.name)} (NIK: ${esc(patient.nik || '-')})</td></tr>
             <tr><td>Nama Ayah / Suami</td><td>: ${esc(patient.spouseName || '-')}</td></tr>

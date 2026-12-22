@@ -21,7 +21,7 @@ describe("5 bug klien + deploy.py", () => {
 
   test("selector opname memakai CSS.escape", () => {
     const s = read("client-src/legacy/app.ts");
-    expect(s).toContain("CSS.escape(String(b.id))");
+    expect(s).toContain("escapeCssAttr(b.id)");
     expect(s).not.toContain('[data-note-for="${b.id}"]');
   });
 
