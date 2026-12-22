@@ -346,10 +346,17 @@ describe("audit #7 mass assignment", () => {
       history: [{ queueId: "tidak-ada-2", date: today, number: 78, patientName: "Hantu Palsu", room: "Ruang Palsu" }],
     };
     store.set("tpmb_pribadi_state_v1", JSON.stringify(state));
+    // Proyeksi publicDisplay (23 Des 2026) tetap menyajikan panggilan
+    // sah terakhir; display palsu suntikan tidak pernah tampil.
     const disp2 = (await call(env, "getPublicDisplay", { date: today })).result;
-    expect(disp2.currentCall).toBeNull();
-    expect(disp2.history).toEqual([]);
+    expect(disp2.currentCall.number).toBe(1);
     expect(JSON.stringify(disp2)).not.toContain("Palsu");
+    // Proyeksi kosong -> bangun ulang dari state: rujukan karangan null.
+    store.set("tpmb_public_display", "");
+    const disp3 = (await call(env, "getPublicDisplay", { date: today })).result;
+    expect(disp3.currentCall).toBeNull();
+    expect(disp3.history).toEqual([]);
+    expect(JSON.stringify(disp3)).not.toContain("Palsu");
   });
 });
 

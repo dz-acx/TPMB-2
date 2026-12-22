@@ -353,9 +353,16 @@
         `;
       } else if (selectedLetterType === 'cuti') {
         title = 'SURAT KETERANGAN CUTI MELAHIRKAN';
-        const hplDate = latestAnc?.hpl ? new Date(latestAnc.hpl) : new Date();
-        const startCuti = new Date(hplDate.getTime() - 45 * 86400000).toISOString().slice(0, 10);
-        const endCuti = new Date(hplDate.getTime() + 45 * 86400000).toISOString().slice(0, 10);
+        // HPL wajib YYYY-MM-DD sah (anti rollover); rusak/kosong =
+        // hari ini WITA. Hitung UTC tengah malam agar dini hari
+        // WITA tidak meleset sehari dan tidak pernah RangeError.
+        const rawHpl = String(latestAnc?.hpl || '').trim();
+        const hplOk = /^\d{4}-\d{2}-\d{2}$/.test(rawHpl)
+          && !isNaN(new Date(rawHpl + 'T00:00:00Z').getTime())
+          && new Date(rawHpl + 'T00:00:00Z').toISOString().slice(0, 10) === rawHpl;
+        const hplMs = new Date((hplOk ? rawHpl : S.todayISO()) + 'T00:00:00Z').getTime();
+        const startCuti = new Date(hplMs - 45 * 86400000).toISOString().slice(0, 10);
+        const endCuti = new Date(hplMs + 45 * 86400000).toISOString().slice(0, 10);
         body = `
           <p>Yang bertanda tangan di bawah ini menerangkan bahwa:</p>
           <table class="letter-table">
@@ -450,7 +457,11 @@
 
     renderLetterPreview();
 
-    document.getElementById('btn-print-letter').addEventListener('click', () => {
+    document.getElementById('btn-print-letter').addEventListener('click', async (ev) => {
+      const printBtn = ev.currentTarget;
+      if (printBtn.disabled) return;
+      printBtn.disabled = true;
+      try {
       const number = numEl.value.trim();
       if (!number) { S.showToast('Nomor surat wajib diisi.', 'danger'); return; }
       const existing = (st.letters || []).find(
@@ -461,18 +472,28 @@
         S.showToast(`Nomor surat ${number} sudah dipakai surat lain. Pakai nomor berikutnya: ${nextLetterNumber()}`, 'danger');
         return;
       }
-      // Cetak pertama mencatat register; cetak ulang surat yang sama
-      // tidak menggandakan register.
+      // Cetak pertama mencatat register; cetak ulang tidak mengganda.
+      // Tunggu simpan server SEBELUM cetak: gagal = batal + rollback.
       if (!existing) {
+        const before = st.letters;
         st.letters = st.letters || [];
         st.letters.unshift({
           id: S.uid('surat'), type: selectedLetterType, number,
           patientId: patient.id, date: S.todayISO(), extra: extraEl.value.trim(),
         });
         S.saveState();
+        const flushed = window.__TPMB_FLUSH_SAVE__
+          ? await window.__TPMB_FLUSH_SAVE__().catch(() => false) : true;
+        if (!flushed) {
+          st.letters = before;
+          S.saveState();
+          S.showToast('Surat belum tersimpan ke layanan, cetak dibatalkan. Periksa koneksi/sesi lalu coba lagi.', 'danger');
+          return;
+        }
       }
       document.getElementById('print-area').innerHTML = buildLetterHtml();
       S.printWithToast('surat keterangan');
+      } finally { printBtn.disabled = false; }
     });
   });
 })();

@@ -98,6 +98,15 @@ describe("Turnstile aktif (TURNSTILE_SECRET terisi)", () => {
     mockSiteverify({ success: true, hostname: "uji.local", action: "login" });
     const r2 = await call(env, "submitPublicBooking", booking(today, { "cf-turnstile-response": "token-b" }));
     expect(r2.status).toBe(400);
+    // hostname/action kosong atau hilang wajib ditolak (fail-closed).
+    mockSiteverify({ success: true, hostname: "", action: "booking" });
+    expect((await call(env, "submitPublicBooking", booking(today, { "cf-turnstile-response": "token-c" }))).status).toBe(400);
+    mockSiteverify({ success: true, action: "booking" });
+    expect((await call(env, "submitPublicBooking", booking(today, { "cf-turnstile-response": "token-d" }))).status).toBe(400);
+    mockSiteverify({ success: true, hostname: "uji.local", action: "" });
+    expect((await call(env, "submitPublicBooking", booking(today, { "cf-turnstile-response": "token-e" }))).status).toBe(400);
+    mockSiteverify({ success: true, hostname: "uji.local" });
+    expect((await call(env, "submitPublicBooking", booking(today, { "cf-turnstile-response": "token-f" }))).status).toBe(400);
   });
 
   test("token valid lolos, siteverify menerima secret+response+remoteip", async () => {

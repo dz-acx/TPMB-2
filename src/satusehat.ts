@@ -1469,19 +1469,24 @@ async function sendSatusehatInner(
 
 export async function sendSatusehatQueue(kv: Kv, token: string, fetchImpl: FetchLike = fetch) {
   await sec.requireBidanSession(kv, token, "mengirim antrean SATUSEHAT");
-  const status = await getSatusehatStatus(kv, token);
-  // "changed" sengaja tidak ikut: kirim ulang atas isi berubah
-  // harus diantrekan ulang secara sadar dulu oleh Bidan.
-  const keys = status.items
+  // Kandidat lengkap langsung dari sumber, BUKAN status terpotong 300.
+  const { state, entries, config } = await loadAll(kv);
+  const keys = candidates(state, entries, config)
+    .map((c) => itemFor(c, config))
     .filter((x) => x.status === "queued" || x.status === "waiting_credentials" || x.status === "failed")
-    .slice(0, 5) // batas subrequest Workers Free (audit #4)
+    .slice(0, 5) // batas subrequest Workers Free; "changed" tidak ikut
     .map((x) => x.key);
   let sent = 0, failed = 0, waiting = 0;
   for (const key of keys) {
-    const result = await sendSatusehat(kv, token, key, fetchImpl);
-    if (result.item.status === "sent") sent++;
-    else if (result.item.status === "waiting_credentials") waiting++;
-    else failed++;
+    try {
+      const result = await sendSatusehat(kv, token, key, fetchImpl);
+      if (result.item.status === "sent") sent++;
+      else if (result.item.status === "waiting_credentials") waiting++;
+      else failed++;
+    } catch (err) {
+      if (err instanceof SendAborted) throw err; // reset/ganti PIN: berhenti
+      failed++; // error per-item: lanjut item berikutnya
+    }
   }
   return { attempted: keys.length, sent, failed, waiting };
 }

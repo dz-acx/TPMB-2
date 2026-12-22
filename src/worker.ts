@@ -279,9 +279,9 @@ async function verifyTurnstile(env: Env, token: string, ip: string, hostname: st
     reject();
   }
   if (result!.success !== true) reject();
-  if (typeof result!.hostname === "string" && result!.hostname &&
+  if (typeof result!.hostname !== "string" || !result!.hostname ||
       result!.hostname.toLowerCase() !== hostname.toLowerCase()) reject();
-  if (typeof result!.action === "string" && result!.action && result!.action !== "booking") reject();
+  if (result!.action !== "booking") reject();
 }
 
 // Allowlist aksi TANPA pewarisan Object.prototype (audit black-box #1):
@@ -524,9 +524,17 @@ export default {
         const result = await handler(env, (payload.args ?? {}) as Args, ip, url.hostname);
         return json({ ok: true, result }, 200, tsCsp);
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Terjadi kesalahan. Coba lagi.";
-        // Konflik simpan bersamaan dijawab 409 dengan kode yang bisa
-        // dikenali klien; penolakan lain tetap 400 seperti sebelumnya.
+        // Error bisnis sengaja dilempar sebagai Error polos berbahasa
+        // Indonesia (ditrace di security/satusehat/worker) atau
+        // SendAborted; sisanya (TypeError/RangeError/D1/jaringan)
+        // internal: catat server, jawab generik 500 tanpa detail.
+        const business = err instanceof Error
+          && (err.constructor === Error || err.name === "SendAborted");
+        if (!business && !(err instanceof sec.ConflictError)) {
+          console.error("actions internal error", action, err);
+          return json({ ok: false, error: "Terjadi kesalahan di layanan. Coba lagi sebentar." }, 500, tsCsp);
+        }
+        const message = (err as Error).message;
         if (err instanceof sec.ConflictError) {
           return json({ ok: false, error: message, code: err.code }, 409, tsCsp);
         }

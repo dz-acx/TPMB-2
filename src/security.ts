@@ -206,6 +206,8 @@ export const KEYS = {
   // (getBootstrap, getPublicBooking, submitPublicBooking) tidak
   // membaca dan mem-parsing potongan state klinis yang besar.
   publicMeta: "tpmb_public_meta",
+  // Proyeksi display publik hari ini (inisial saja), pola publicMeta.
+  publicDisplay: "tpmb_public_display",
 } as const;
 
 /** Kunci potongan ke-i state terpecah (akar D1 #7). */
@@ -5191,10 +5193,12 @@ export async function saveAppState(
   const nextRaw = plan.nextRaw;
 
   const nextPublicMeta = JSON.stringify(pickPublicMeta(state));
+  const nextPublicDisplay = JSON.stringify(buildPublicDisplay(state, todayMakassar()));
   for (let attempt = 0; attempt < 30; attempt++) {
-    const [bookingsRaw, auditRaw, sessionsRaw, authRaw, updatedRaw, publicMetaRaw] = await Promise.all([
+    const [bookingsRaw, auditRaw, sessionsRaw, authRaw, updatedRaw, publicMetaRaw, publicDisplayRaw] = await Promise.all([
       kv.read(KEYS.bookings), kv.read(KEYS.audit), kv.read(KEYS.sessions),
       kv.read(KEYS.auth), kv.read(KEYS.stateUpdated), kv.read(KEYS.publicMeta),
+      kv.read(KEYS.publicDisplay),
     ]);
     assertGen(parseAuthRaw(authRaw), role, gen);
     if (!parseSessions(sessionsRaw).some((s) => constantTimeEqual(s.tokenHash, tokenHash))) {
@@ -5213,6 +5217,7 @@ export async function saveAppState(
       { key: KEYS.audit, expected: auditRaw, value: auditJson([...newAudit, ...existingAudit]) },
       { key: KEYS.stateUpdated, expected: updatedRaw, value: String(now) },
       { key: KEYS.publicMeta, expected: publicMetaRaw, value: nextPublicMeta },
+      { key: KEYS.publicDisplay, expected: publicDisplayRaw, value: nextPublicDisplay },
       { key: KEYS.sessions, expected: sessionsRaw, value: sessionsRaw },
       { key: KEYS.auth, expected: authRaw, value: authRaw },
     ]);
@@ -5255,10 +5260,10 @@ export async function resetData(kv: Kv, token: string): Promise<{ version: numbe
       kv.read(KEYS.audit), kv.read(KEYS.sessions), kv.read(KEYS.auth),
       kv.read(KEYS.secret), kv.read(KEYS.satusehatQueue),
       kv.read(KEYS.satusehatConfig), kv.read(KEYS.stateUpdated),
-      kv.read(KEYS.publicMeta),
+      kv.read(KEYS.publicMeta), kv.read(KEYS.publicDisplay),
     ]);
     const [versionRaw, bookingsRaw, auditRaw, sessionsRaw, authRaw,
-      secretRaw, queueRaw, configRaw, updatedRaw, publicMetaRaw] = raws as string[];
+      secretRaw, queueRaw, configRaw, updatedRaw, publicMetaRaw, publicDisplayRaw] = raws as string[];
     const stateRaw = snap.raw;
     assertGen(parseAuthRaw(authRaw), "bidan", gen);
     if (!parseSessions(sessionsRaw).some((s) => constantTimeEqual(s.tokenHash, tokenHash))) {
@@ -5299,6 +5304,7 @@ export async function resetData(kv: Kv, token: string): Promise<{ version: numbe
       { key: KEYS.satusehatConfig, expected: configRaw, value: "" },
       { key: KEYS.stateUpdated, expected: updatedRaw, value: String(Date.now()) },
       { key: KEYS.publicMeta, expected: publicMetaRaw, value: "" },
+      { key: KEYS.publicDisplay, expected: publicDisplayRaw, value: "" },
       { key: KEYS.sessions, expected: sessionsRaw, value: "[]" },
       { key: KEYS.auth, expected: authRaw, value: JSON.stringify(pickAuth(authNext)) },
     ]);
@@ -5429,11 +5435,12 @@ export async function restoreState(
     }
 
     const snap = await readStateSnapshot(kv, { forWrite: true });
-    const [versionRaw, bookingsRaw, auditRaw, sessionsRaw, authRaw, updatedRaw, publicMetaRaw] =
+    const [versionRaw, bookingsRaw, auditRaw, sessionsRaw, authRaw, updatedRaw, publicMetaRaw, publicDisplayRaw] =
       await Promise.all([
         kv.read(KEYS.stateVersion), kv.read(KEYS.bookings),
         kv.read(KEYS.audit), kv.read(KEYS.sessions), kv.read(KEYS.auth),
         kv.read(KEYS.stateUpdated), kv.read(KEYS.publicMeta),
+        kv.read(KEYS.publicDisplay),
       ]);
     assertGen(parseAuthRaw(authRaw), "bidan", gen);
     if (!parseSessions(sessionsRaw).some((s) => constantTimeEqual(s.tokenHash, tokenHash))) {
@@ -5496,6 +5503,7 @@ export async function restoreState(
       { key: KEYS.audit, expected: auditRaw, value: auditJson([entry, ...restoredAudit, ...existingAudit]) },
       { key: KEYS.stateUpdated, expected: updatedRaw, value: String(Date.now()) },
       { key: KEYS.publicMeta, expected: publicMetaRaw, value: JSON.stringify(pickPublicMeta(state)) },
+      { key: KEYS.publicDisplay, expected: publicDisplayRaw, value: JSON.stringify(buildPublicDisplay(state, todayMakassar())) },
       { key: KEYS.sessions, expected: sessionsRaw, value: sessionsRaw },
       { key: KEYS.auth, expected: authRaw, value: authRaw },
     ]);
@@ -5788,12 +5796,30 @@ function initials(name: string): string {
  */
 export async function getPublicDisplay(kv: Kv, date: string) {
   await ensureMigrated(kv);
-  const state = await loadState(kv, { assets: [] });
-  const settings = publicSettings(state);
-  // Display hanya hari ini (akar INTI #4): tanggal lain dari
-  // pengunjung tidak membuka antrean hari lain tanpa login.
-  void date;
+  void date; // display hanya hari ini, tanggal kiriman diabaikan
   const today = todayMakassar();
+  const raw = await kv.read(KEYS.publicDisplay);
+  if (raw) {
+    try {
+      const cached = asRecord(JSON.parse(raw));
+      if (str(cached["date"]) === today && Array.isArray(cached["waiting"])
+        && Array.isArray(cached["history"])) return cached;
+    } catch { /* proyeksi rusak: bangun ulang dari state */ }
+  }
+  // Kosong / ganti hari / rusak: fallback state lalu perbarui bersyarat.
+  const state = await loadState(kv, { assets: [] });
+  const display = buildPublicDisplay(state, today);
+  const serialized = JSON.stringify(display);
+  if (kv.writeIfUnchanged) {
+    await kv.writeIfUnchanged(KEYS.publicDisplay, raw, serialized).catch(() => false);
+  } else {
+    await kv.write(KEYS.publicDisplay, serialized).catch(() => undefined);
+  }
+  return display;
+}
+
+function buildPublicDisplay(state: AnyRecord, today: string) {
+  const settings = publicSettings(state);
   const disp = asRecord(state["queueDisplay"]);
   const curRaw = asRecord(disp["currentCall"]);
   const patients = new Map(asArray(state["patients"]).map((p) => [str(p["id"]), p]));

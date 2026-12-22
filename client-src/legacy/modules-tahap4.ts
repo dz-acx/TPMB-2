@@ -393,12 +393,10 @@ window.TPMB_TAHAP4 = (function () {
   function startDisplaySync() {
     stopDisplaySync();
     displayInterval = setInterval(() => {
-      if (window.location.hash === '#display') {
-        renderDisplayPage();
-      } else {
-        stopDisplaySync();
-      }
-    }, 3000);
+      if (window.location.hash !== '#display') { stopDisplaySync(); return; }
+      if (document.hidden) return; // tab tidak aktif: lewati poll
+      renderDisplayPage();
+    }, 6000);
   }
 
   function stopDisplaySync() {
