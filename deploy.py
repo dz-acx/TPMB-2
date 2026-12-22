@@ -1,8 +1,9 @@
 """Deploy TPMB ke Cloudflare Workers lewat chunks D1 (hemat kartu konektor).
 
 Integritas (temuan audit 6+16):
-- keep_bindings=["secret_text"]: PUT tidak menghapus Workers Secret yang
-  sudah dipasang (mis. kunci enkripsi SATUSEHAT).
+- keep_bindings=["secret_text", "plain_text"]: PUT tidak menghapus binding yang
+  sudah dipasang (secret_text mis. TURNSTILE_SECRET/kunci SATUSEHAT;
+  plain_text TURNSTILE_SITE_KEY terverifikasi plain_text 23 Des 2026).
 - Tiap chunk + keseluruhan worker.js di-hash SHA-256; manifest hash
   ditanam di D1 (idx=-2) dan diverifikasi ulang di sisi execute SEBELUM
   PUT. Hash salah = PUT tidak jalan.
@@ -151,8 +152,9 @@ def metadata():
     return {
         "main_module": "worker.js",
         "compatibility_date": "2026-12-20",
-        # Temuan 6: pertahankan secret_text yang sudah terpasang.
-        "keep_bindings": ["secret_text"],
+        # Temuan 6+4: pertahankan secret_text + plain_text terpasang
+        # (TURNSTILE_SITE_KEY plain_text, TURNSTILE_SECRET secret_text).
+        "keep_bindings": ["secret_text", "plain_text"],
         # Temuan 16: preview mati sejak PUT pertama (gerbang API-nya
         # previews_enabled di POST subdomain, dijalankan sebelum PUT).
         "preview_urls": False,

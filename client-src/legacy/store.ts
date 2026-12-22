@@ -148,17 +148,30 @@ window.TPMB_STORE = (function () {
     return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   }
 
+  // Tanggal/jam klien wajib WITA (Asia/Makassar) sama seperti server,
+  // berapa pun zona waktu perangkat/browser pengguna.
   function todayISO() {
-    const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Makassar' }).format(new Date());
+    } catch {
+      const d = new Date();
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
   }
 
   function nowTime() {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    try {
+      const t = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit', hour12: false,
+      }).format(new Date());
+      return t.startsWith('24:') ? `00:${t.slice(3)}` : t;
+    } catch {
+      const d = new Date();
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
   }
 
   // ------------------------------------------------------------------
@@ -249,8 +262,8 @@ window.TPMB_STORE = (function () {
       return 'Tanggal lahir tidak bisa dibaca.';
     }
     if (dob > todayISO()) return 'Tanggal lahir tidak boleh di masa depan.';
-    const oldest = new Date();
-    oldest.setFullYear(oldest.getFullYear() - 120);
+    const oldest = new Date(todayISO() + 'T00:00:00Z');
+    oldest.setUTCFullYear(oldest.getUTCFullYear() - 120);
     if (dob < oldest.toISOString().slice(0, 10)) {
       return 'Tanggal lahir lebih dari 120 tahun yang lalu. Periksa lagi tahunnya.';
     }

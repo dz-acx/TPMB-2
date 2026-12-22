@@ -200,4 +200,94 @@ describe("6 poin prioritas", () => {
     expect(st.letters![0].id).toBe("lama");
     expect(st.letters!.some((l) => l.id === "baru-gagal")).toBe(false);
   });
+
+  test("7 rollback surat membersihkan antrean simpan App.tsx", () => {
+    const app = readFileSync("client-src/App.tsx", "utf8");
+    expect(app).toContain("__TPMB_REPLACE_PENDING__?: (json: string) => void;");
+    expect(app).toContain("window.__TPMB_REPLACE_PENDING__ = () => {};");
+    const blok = app.slice(app.indexOf("window.__TPMB_REPLACE_PENDING__ = (json"));
+    const fn = blok.slice(0, blok.indexOf("};") + 2);
+    expect(fn).toContain("cache = json;");
+    expect(fn).toContain("if (pendingJson !== null) pendingJson = json;");
+    expect(fn).not.toContain("drain()");
+    const surat = readFileSync("client-src/legacy/modules-reports-letters.ts", "utf8");
+    const gagal = surat.slice(surat.indexOf("if (!flushed)"), surat.indexOf("cetak dibatalkan"));
+    expect(gagal).toContain("window.__TPMB_REPLACE_PENDING__(JSON.stringify(st))");
+    expect(gagal.indexOf("st.letters = before;")).toBeLessThan(gagal.indexOf("__TPMB_REPLACE_PENDING__"));
+    // Perilaku: snapshot antrean berisi surat batal, sesudah replace
+    // "Coba Simpan Lagi" hanya mengirim isi rollback.
+    const st = { letters: [{ id: "lama" }] };
+    let cache: string | null = JSON.stringify({ letters: [{ id: "baru-gagal" }, { id: "lama" }] });
+    let pendingJson: string | null = cache;
+    const replace = (json: string) => { cache = json; if (pendingJson !== null) pendingJson = json; };
+    replace(JSON.stringify(st));
+    expect(pendingJson).not.toContain("baru-gagal");
+    expect(cache).not.toContain("baru-gagal");
+    expect(JSON.parse(pendingJson!).letters).toHaveLength(1);
+  });
+
+  test("8 penanda migrasi: publik multi-chunk SATUSEHAT aktif nol baca state", async () => {
+    const { store, kv, reads } = fakeKv();
+    const state = { ...displayState(), settings: { ...displayState().settings, logoDataUrl: "", ttdDataUrl: "", stampDataUrl: "" } };
+    const raw = JSON.stringify(state);
+    const half = Math.floor(raw.length / 2);
+    const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw)))]
+      .map((b) => b.toString(16).padStart(2, "0")).join("");
+    store.set(sec.KEYS.state, JSON.stringify({ __tpmbChunks: 2, count: 2, len: raw.length, hash }));
+    store.set(sec.stateChunkKey(0), raw.slice(0, half));
+    store.set(sec.stateChunkKey(1), raw.slice(half));
+    store.set(sec.KEYS.assetLogo, "logo-samaran");
+    store.set(sec.KEYS.secret, await sec.encryptSatusehatSecret(kv, "secret-samaran"));
+    store.set(sec.KEYS.publicMeta, JSON.stringify({ practiceName: "TPMB Samaran", bidanName: "Bidan Samaran", sipb: "", address: "", schedule: "Senin-Sabtu", phone: "" }));
+    store.set(sec.KEYS.publicDisplay, JSON.stringify({ date: today, waiting: [], waitingCount: 0, history: [], currentCall: null }));
+    await sec.getBootstrap(kv); // migrasi pertama menandai enc
+    expect(store.get(sec.KEYS.migrated)).toBe("enc");
+    reads.length = 0;
+    await sec.getBootstrap(kv);
+    await sec.getPublicBooking(kv, today);
+    await sec.getPublicDisplay(kv, today);
+    expect(reads).not.toContain(sec.KEYS.state);
+    expect(reads.some((k) => k.startsWith("tpmb_state_chunk_"))).toBe(false);
+    expect(reads.some((k) => k.startsWith("tpmb_asset_"))).toBe(false);
+    expect(reads).toContain(sec.KEYS.migrated);
+  });
+
+  test("8b secret legacy plaintext tetap migrasi sesudah kunci dipasang", async () => {
+    const { store, kv } = fakeKv();
+    (kv as { secretKey?: string }).secretKey = "";
+    store.set(sec.KEYS.state, JSON.stringify({ settings: { practiceName: "TPMB Samaran", satusehat: { clientSecret: "plaintext-samaran" } } }));
+    store.set(sec.KEYS.publicMeta, JSON.stringify({ practiceName: "TPMB Samaran", bidanName: "", sipb: "", address: "", schedule: "", phone: "" }));
+    await sec.getBootstrap(kv);
+    expect(store.get(sec.KEYS.migrated)).toBe("base");
+    expect(store.get(sec.KEYS.state)).toContain("plaintext-samaran");
+    (kv as { secretKey?: string }).secretKey = "kunci-enkripsi-samaran-uji-0123456789";
+    await sec.getBootstrap(kv);
+    expect(store.get(sec.KEYS.migrated)).toBe("enc");
+    expect(store.get(sec.KEYS.secret)).toStartWith("enc:v1:");
+    expect(store.get(sec.KEYS.state)).not.toContain("plaintext-samaran");
+  });
+
+  test("9 zona waktu klien WITA + jadwal KB UTC lintas tengah malam", () => {
+    const store = readFileSync("client-src/legacy/store.ts", "utf8");
+    expect(store).toContain("Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Makassar' })");
+    expect(store).toContain("timeZone: 'Asia/Makassar', hour: '2-digit', minute: '2-digit', hour12: false");
+    expect(store).toContain("t.startsWith('24:')");
+    expect(store).toContain("new Date(todayISO() + 'T00:00:00Z')");
+    expect(store).toContain("setUTCFullYear");
+    const kb = readFileSync("client-src/legacy/modules-kb-imun.ts", "utf8");
+    expect(kb).toContain("new Date(dateEl.value + 'T00:00:00Z')");
+    expect(kb).toContain("d.setUTCDate(d.getUTCDate() + info.days)");
+    expect(kb).not.toContain("d.setDate(d.getDate()");
+    // 16:30 UTC = 00:30 WITA hari berikutnya, berapa pun zona perangkat.
+    const saat = new Date("2026-12-22T16:30:00Z");
+    expect(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Makassar" }).format(saat)).toBe("2026-12-23");
+    const jam = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Makassar", hour: "2-digit", minute: "2-digit", hour12: false }).format(saat);
+    expect(jam.startsWith("24:") ? `00:${jam.slice(3)}` : jam).toBe("00:30");
+    // Jadwal KB UTC murni melewati pergantian tahun tanpa geser zona.
+    const d = new Date("2026-12-31T00:00:00Z");
+    d.setUTCDate(d.getUTCDate() + 28);
+    expect(d.toISOString().slice(0, 10)).toBe("2027-01-28");
+    const rusak = new Date("2026-02-31T00:00:00Z");
+    expect(rusak.toISOString().slice(0, 10)).not.toBe("2026-02-31");
+  });
 });

@@ -49,6 +49,8 @@ declare global {
     __TPMB_SAVE_STATE__?: (json: string) => void;
     /** Kirim state tertunda sekarang juga; true bila server menerimanya. */
     __TPMB_FLUSH_SAVE__?: () => Promise<boolean>;
+    /** Ganti snapshot antrean simpan (rollback surat) tanpa mengirim. */
+    __TPMB_REPLACE_PENDING__?: (json: string) => void;
     /** Gerbang toast: toast sukses menunggu bukti simpan dari server. */
     __TPMB_GATE_TOAST__?: (type: string, render: () => void) => void;
     __TPMB_ICON__?: (name: string, extra?: string) => string;
@@ -739,6 +741,7 @@ export function App() {
       window.__TPMB_LOAD_STATE__ = () => null;
       window.__TPMB_SAVE_STATE__ = () => {};
       window.__TPMB_FLUSH_SAVE__ = () => Promise.resolve(true);
+      window.__TPMB_REPLACE_PENDING__ = () => {};
       window.__TPMB_GATE_TOAST__ = (_type, render) => render();
       await loadLegacy();
     };
@@ -873,6 +876,13 @@ export function App() {
       window.__TPMB_FLUSH_SAVE__ = () => {
         window.clearTimeout(saveTimer);
         return drain();
+      };
+      // Rollback surat batal: snapshot antrean diganti isi sesudah
+      // rollback supaya "Coba Simpan Lagi" tidak menyelundupkan surat
+      // yang cetaknya dibatalkan. Tanpa drain/status/request baru.
+      window.__TPMB_REPLACE_PENDING__ = (json: string) => {
+        cache = json;
+        if (pendingJson !== null) pendingJson = json;
       };
       window.__TPMB_GATE_TOAST__ = (type, render) => {
         if (type === "success" && (pendingJson || inFlight)) {

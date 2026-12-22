@@ -208,6 +208,10 @@ export const KEYS = {
   publicMeta: "tpmb_public_meta",
   // Proyeksi display publik hari ini (inisial saja), pola publicMeta.
   publicDisplay: "tpmb_public_display",
+  // Penanda migrasi legacy+oversize tuntas ("base" belum bisa
+  // enkripsi secret, "enc" sudah). Di D1, bukan memori, agar jalur
+  // publik lintas isolate cukup 1 bacaan kecil ini.
+  migrated: "tpmb_migrated_v1",
 } as const;
 
 /** Kunci potongan ke-i state terpecah (akar D1 #7). */
@@ -372,7 +376,8 @@ async function readJson<T>(kv: Kv, key: string, fallback: T): Promise<T> {
  * pindah ke kunci servernya, booking dan audit pindah ke kunci tersendiri.
  * Aman dijalankan berulang: kunci yang sudah ada tidak pernah ditimpa.
  */
-async function ensureLegacyMigrated(kv: Kv): Promise<void> {
+/** true bila migrasi legacy benar-benar tuntas (boleh ditandai). */
+async function ensureLegacyMigrated(kv: Kv): Promise<boolean> {
   const [authRaw, bookingsRaw, auditRaw, stateRaw] = await Promise.all([
     kv.read(KEYS.auth), kv.read(KEYS.bookings), kv.read(KEYS.audit), kv.read(KEYS.state),
   ]);
@@ -426,9 +431,10 @@ async function ensureLegacyMigrated(kv: Kv): Promise<void> {
       // Jangan menimpa simpan klinik bersamaan; sisa legacy di state
       // dibersihkan lagi pada panggilan berikutnya. Lewat rencana
       // terpecah supaya baris hasil tidak pernah melewati plafon.
-      await writeStateConditional(kv, stateRaw, state);
+      // Kalah balapan = belum tuntas, jangan ditandai selesai.
+      return writeStateConditional(kv, stateRaw, state);
     }
-    return;
+    return true;
   }
 
   if (!authRaw) {
@@ -467,8 +473,9 @@ async function ensureLegacyMigrated(kv: Kv): Promise<void> {
 
   if (stateDirty && stateRaw) {
     state["settings"] = settings;
-    await writeStateConditional(kv, stateRaw, state);
+    return writeStateConditional(kv, stateRaw, state);
   }
+  return true;
 }
 
 /**
@@ -478,20 +485,31 @@ async function ensureLegacyMigrated(kv: Kv): Promise<void> {
  * kalah balapan membaca ulang; bentuk yang sudah terpecah/kecil
  * tidak disentuh. Isi tidak berubah, hanya tempatnya.
  */
-async function migrateOversizeState(kv: Kv): Promise<void> {
+/** true bila bentuk state sudah aman (kecil/terpecah), boleh ditandai. */
+async function migrateOversizeState(kv: Kv): Promise<boolean> {
   for (let attempt = 0; attempt < 10; attempt++) {
     const raw = await kv.read(KEYS.state);
-    if (!raw || parseManifest(raw) || fitsRow(raw)) return;
+    if (!raw || parseManifest(raw) || fitsRow(raw)) return true;
     const state = parseStateRaw(raw);
-    if (Object.keys(state).length === 0) return;
-    if (await writeStateConditional(kv, raw, state)) return;
+    if (Object.keys(state).length === 0) return false;
+    if (await writeStateConditional(kv, raw, state)) return true;
     await new Promise((r) => setTimeout(r, Math.random() * 4));
   }
+  return false;
 }
 
 export async function ensureMigrated(kv: Kv): Promise<void> {
-  await ensureLegacyMigrated(kv);
-  await migrateOversizeState(kv);
+  const marker = await kv.read(KEYS.migrated);
+  const canEncrypt = (kv.secretKey ?? "").trim().length >= 32;
+  if (marker === "enc") return;
+  if (marker === "base" && !canEncrypt) return;
+  // Belum ditandai, atau "base" dan kunci enkripsi baru dipasang:
+  // migrasi penuh (termasuk secret legacy plaintext) tetap jalan.
+  const legacyDone = await ensureLegacyMigrated(kv);
+  const oversizeDone = await migrateOversizeState(kv);
+  if (legacyDone && oversizeDone) {
+    await kv.write(KEYS.migrated, canEncrypt ? "enc" : "base");
+  }
 }
 
 function sanitizeValue(v: unknown, depth: number): unknown {

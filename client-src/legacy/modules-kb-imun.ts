@@ -125,9 +125,11 @@
       const info = PROTECTION_DAYS[m] || { days: 28, label: '28 hari' };
       protEl.value = info.label;
       if (dateEl.value) {
-        const d = new Date(dateEl.value);
-        d.setDate(d.getDate() + info.days);
-        nextEl.value = d.toISOString().slice(0, 10);
+        const d = new Date(dateEl.value + 'T00:00:00Z');
+        if (!isNaN(d.getTime()) && d.toISOString().slice(0, 10) === dateEl.value) {
+          d.setUTCDate(d.getUTCDate() + info.days);
+          nextEl.value = d.toISOString().slice(0, 10);
+        }
       }
     };
 

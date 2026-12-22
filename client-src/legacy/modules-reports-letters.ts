@@ -486,6 +486,7 @@
           ? await window.__TPMB_FLUSH_SAVE__().catch(() => false) : true;
         if (!flushed) {
           st.letters = before;
+          if (typeof window.__TPMB_REPLACE_PENDING__ === 'function') window.__TPMB_REPLACE_PENDING__(JSON.stringify(st));
           S.showToast('Surat belum tersimpan ke layanan, cetak dibatalkan. Periksa koneksi/sesi lalu coba lagi.', 'danger');
           return;
         }

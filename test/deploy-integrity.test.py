@@ -47,7 +47,7 @@ def run_dry(root):
 class DeployIntegrityTest(unittest.TestCase):
     def test_metadata_keep_bindings_preview_observability(self):
         meta = deploy.metadata()
-        self.assertEqual(meta["keep_bindings"], ["secret_text"])
+        self.assertEqual(meta["keep_bindings"], ["secret_text", "plain_text"])
         self.assertIs(meta["preview_urls"], False)
         self.assertTrue(meta["observability"]["logs"]["enabled"])
         self.assertTrue(meta["observability"]["issues"]["enabled"])
@@ -58,7 +58,7 @@ class DeployIntegrityTest(unittest.TestCase):
         first = deploy.build_first_chunk_code(manifest, "LOCK:x:1")
         final = deploy.build_final_code(manifest, "LOCK:x:1")
         self.assertIn("previews_enabled:false", first)
-        self.assertIn('"keep_bindings":["secret_text"]', final.replace(" ", ""))
+        self.assertIn('"keep_bindings":["secret_text","plain_text"]', final.replace(" ", ""))
         self.assertIn('"preview_urls":false', final.replace(" ", ""))
         # Verifikasi hash harus mendahului PUT di kode execute akhir.
         self.assertLess(final.index("hash chunk"), final.index("method:'PUT'"))
@@ -85,7 +85,7 @@ class DeployIntegrityTest(unittest.TestCase):
             ok = run_dry(root)
             self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
             self.assertIn("DEPLOY_DRY_RUN_OK", ok.stdout)
-            self.assertIn('"keep_bindings": [\n      "secret_text"\n    ]', ok.stdout)
+            self.assertIn('"keep_bindings": [\n      "secret_text",\n      "plain_text"\n    ]', ok.stdout)
             (root / "src" / "worker.ts").write_text("export default {changed:1};\n")
             stale = run_dry(root)
             self.assertNotEqual(stale.returncode, 0)
