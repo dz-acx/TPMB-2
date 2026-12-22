@@ -202,6 +202,10 @@ export const KEYS = {
   assetLogo: "tpmb_asset_logo",
   assetTtd: "tpmb_asset_ttd",
   assetStamp: "tpmb_asset_stamp",
+  // Proyeksi profil publik (tanpa data pasien/PHI) agar jalur publik
+  // (getBootstrap, getPublicBooking, submitPublicBooking) tidak
+  // membaca dan mem-parsing potongan state klinis yang besar.
+  publicMeta: "tpmb_public_meta",
 } as const;
 
 /** Kunci potongan ke-i state terpecah (akar D1 #7). */
@@ -1345,18 +1349,69 @@ export interface Bootstrap {
   bidanName: string;
 }
 
+interface PublicMeta {
+  practiceName: string;
+  bidanName: string;
+  sipb: string;
+  address: string;
+  schedule: string;
+  phone: string;
+}
+
+function pickPublicMeta(state: AnyRecord): PublicMeta {
+  const settings = asRecord(state["settings"]);
+  return {
+    practiceName: str(settings["practiceName"]),
+    bidanName: str(settings["bidanName"]),
+    sipb: str(settings["sipb"]),
+    address: str(settings["address"]),
+    schedule: str(settings["schedule"]),
+    phone: str(settings["phone"]),
+  };
+}
+
+async function loadPublicMeta(kv: Kv): Promise<PublicMeta> {
+  const raw = await kv.read(KEYS.publicMeta);
+  if (raw) {
+    try {
+      const m = asRecord(JSON.parse(raw));
+      return {
+        practiceName: str(m["practiceName"]),
+        bidanName: str(m["bidanName"]),
+        sipb: str(m["sipb"]),
+        address: str(m["address"]),
+        schedule: str(m["schedule"]),
+        phone: str(m["phone"]),
+      };
+    } catch { /* jatuh ke baca state */ }
+  }
+  // Kompatibilitas mundur data lama sebelum KEYS.publicMeta ada:
+  // baca sekali dari state lalu simpan proyeksi secara bersyarat.
+  const state = await loadState(kv, { assets: [] });
+  const meta = pickPublicMeta(state);
+  const serialized = JSON.stringify(meta);
+  if (kv.writeIfUnchanged) {
+    await kv.writeIfUnchanged(KEYS.publicMeta, raw, serialized).catch(() => false);
+  } else {
+    await kv.write(KEYS.publicMeta, serialized).catch(() => undefined);
+  }
+  return meta;
+}
+
 /** Keterangan layar kunci saja. Tidak ada data klinik, tidak ada hash. */
 export async function getBootstrap(kv: Kv): Promise<Bootstrap> {
   await ensureMigrated(kv);
-  const auth = await readJson<AuthStore>(kv, KEYS.auth, {});
-  const settings = asRecord((await loadState(kv, { assets: [] }))["settings"]);
+  const [auth, meta] = await Promise.all([
+    readJson<AuthStore>(kv, KEYS.auth, {}),
+    loadPublicMeta(kv),
+  ]);
   return {
     authConfigured: Boolean(auth.bidan || auth.asisten),
     hasBidan: Boolean(auth.bidan),
     hasAsisten: Boolean(auth.asisten),
     hasRecovery: Boolean(auth.recovery),
-    practiceName: str(settings["practiceName"]) || "TPMB Pribadi",
-    bidanName: str(settings["bidanName"]),
+    practiceName: meta.practiceName || "TPMB Pribadi",
+    bidanName: meta.bidanName,
   };
 }
 
@@ -1445,18 +1500,45 @@ export async function setupFirstPin(
     throw new Error("PIN sudah diatur. Masuk dengan PIN Anda.");
   }
   const record = await makePinRecord(pin.trim(), "pin");
-  await mutateAuth(kv, (auth) => {
-    if (auth.bidan || auth.asisten) {
+  // Klaim atomik auth + sesi + audit dalam satu transaksi sehingga
+  // penyiapan pertama tidak pernah berhenti setengah jalan.
+  const token = randomHex(32);
+  const tokenHash = await sha256Hex(token);
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const [authRaw, sessionsRaw, auditRaw] = await Promise.all([
+      kv.read(KEYS.auth), kv.read(KEYS.sessions), kv.read(KEYS.audit),
+    ]);
+    const current = parseAuthRaw(authRaw);
+    if (current.bidan || current.asisten) {
       throw new Error("PIN sudah diatur. Masuk dengan PIN Anda.");
     }
-    auth.bidan = record;
-    auth.gen = { ...auth.gen, bidan: (Number(auth.gen?.bidan) || 0) + 1 };
-    return auth;
-  });
-  const after = await readJson<AuthStore>(kv, KEYS.auth, {});
-  const session = await issueSession(kv, "bidan", { gen: Number(after.gen?.bidan) || 0 });
-  await appendAudit(kv, [serverAuditEntry("Keamanan", "Penyiapan Awal", "PIN Bidan pertama diatur")], "bidan");
-  return { ...session, role: "bidan" };
+    const nextAuth = pickAuth(current);
+    const nextGen = (Number(nextAuth.gen?.bidan) || 0) + 1;
+    nextAuth.bidan = record;
+    nextAuth.gen = { ...nextAuth.gen, bidan: nextGen };
+    const now = Date.now();
+    const expiresAt = now + SESSION_TTL_MS;
+    const sessionRecord: SessionRecord = {
+      tokenHash,
+      role: "bidan",
+      gen: nextGen,
+      createdAt: now,
+      expiresAt,
+    };
+    const nextSessions = capSessions([...parseSessions(sessionsRaw), sessionRecord]);
+    const entry = {
+      ...serverAuditEntry("Keamanan", "Penyiapan Awal", "PIN Bidan pertama diatur"),
+      actorRole: "bidan", actor: "Bidan", receivedAt: new Date(now).toISOString(),
+    };
+    const claimed = await claimAll(kv, [
+      { key: KEYS.auth, expected: authRaw, value: JSON.stringify(nextAuth) },
+      { key: KEYS.sessions, expected: sessionsRaw, value: JSON.stringify(nextSessions) },
+      { key: KEYS.audit, expected: auditRaw, value: auditJson([entry, ...parseJsonArray(auditRaw)]) },
+    ]);
+    if (claimed) return { token, expiresAt, role: "bidan" };
+    await new Promise((r) => setTimeout(r, Math.random() * 4));
+  }
+  throw new Error("Permintaan sedang ramai. Coba lagi sebentar.");
 }
 
 export async function logout(kv: Kv, token: string): Promise<void> {
@@ -5108,10 +5190,11 @@ export async function saveAppState(
   const plan = await planStateWrites(kv, snap, state);
   const nextRaw = plan.nextRaw;
 
+  const nextPublicMeta = JSON.stringify(pickPublicMeta(state));
   for (let attempt = 0; attempt < 30; attempt++) {
-    const [bookingsRaw, auditRaw, sessionsRaw, authRaw, updatedRaw] = await Promise.all([
+    const [bookingsRaw, auditRaw, sessionsRaw, authRaw, updatedRaw, publicMetaRaw] = await Promise.all([
       kv.read(KEYS.bookings), kv.read(KEYS.audit), kv.read(KEYS.sessions),
-      kv.read(KEYS.auth), kv.read(KEYS.stateUpdated),
+      kv.read(KEYS.auth), kv.read(KEYS.stateUpdated), kv.read(KEYS.publicMeta),
     ]);
     assertGen(parseAuthRaw(authRaw), role, gen);
     if (!parseSessions(sessionsRaw).some((s) => constantTimeEqual(s.tokenHash, tokenHash))) {
@@ -5129,6 +5212,7 @@ export async function saveAppState(
       { key: KEYS.bookings, expected: bookingsRaw, value: bookingsJson(merged) },
       { key: KEYS.audit, expected: auditRaw, value: auditJson([...newAudit, ...existingAudit]) },
       { key: KEYS.stateUpdated, expected: updatedRaw, value: String(now) },
+      { key: KEYS.publicMeta, expected: publicMetaRaw, value: nextPublicMeta },
       { key: KEYS.sessions, expected: sessionsRaw, value: sessionsRaw },
       { key: KEYS.auth, expected: authRaw, value: authRaw },
     ]);
@@ -5171,9 +5255,10 @@ export async function resetData(kv: Kv, token: string): Promise<{ version: numbe
       kv.read(KEYS.audit), kv.read(KEYS.sessions), kv.read(KEYS.auth),
       kv.read(KEYS.secret), kv.read(KEYS.satusehatQueue),
       kv.read(KEYS.satusehatConfig), kv.read(KEYS.stateUpdated),
+      kv.read(KEYS.publicMeta),
     ]);
     const [versionRaw, bookingsRaw, auditRaw, sessionsRaw, authRaw,
-      secretRaw, queueRaw, configRaw, updatedRaw] = raws as string[];
+      secretRaw, queueRaw, configRaw, updatedRaw, publicMetaRaw] = raws as string[];
     const stateRaw = snap.raw;
     assertGen(parseAuthRaw(authRaw), "bidan", gen);
     if (!parseSessions(sessionsRaw).some((s) => constantTimeEqual(s.tokenHash, tokenHash))) {
@@ -5213,6 +5298,7 @@ export async function resetData(kv: Kv, token: string): Promise<{ version: numbe
       { key: KEYS.satusehatQueue, expected: queueRaw, value: "[]" },
       { key: KEYS.satusehatConfig, expected: configRaw, value: "" },
       { key: KEYS.stateUpdated, expected: updatedRaw, value: String(Date.now()) },
+      { key: KEYS.publicMeta, expected: publicMetaRaw, value: "" },
       { key: KEYS.sessions, expected: sessionsRaw, value: "[]" },
       { key: KEYS.auth, expected: authRaw, value: JSON.stringify(pickAuth(authNext)) },
     ]);
@@ -5343,11 +5429,11 @@ export async function restoreState(
     }
 
     const snap = await readStateSnapshot(kv, { forWrite: true });
-    const [versionRaw, bookingsRaw, auditRaw, sessionsRaw, authRaw, updatedRaw] =
+    const [versionRaw, bookingsRaw, auditRaw, sessionsRaw, authRaw, updatedRaw, publicMetaRaw] =
       await Promise.all([
         kv.read(KEYS.stateVersion), kv.read(KEYS.bookings),
         kv.read(KEYS.audit), kv.read(KEYS.sessions), kv.read(KEYS.auth),
-        kv.read(KEYS.stateUpdated),
+        kv.read(KEYS.stateUpdated), kv.read(KEYS.publicMeta),
       ]);
     assertGen(parseAuthRaw(authRaw), "bidan", gen);
     if (!parseSessions(sessionsRaw).some((s) => constantTimeEqual(s.tokenHash, tokenHash))) {
@@ -5409,6 +5495,7 @@ export async function restoreState(
       { key: KEYS.bookings, expected: bookingsRaw, value: bookingsJson(restoredBookings) },
       { key: KEYS.audit, expected: auditRaw, value: auditJson([entry, ...restoredAudit, ...existingAudit]) },
       { key: KEYS.stateUpdated, expected: updatedRaw, value: String(Date.now()) },
+      { key: KEYS.publicMeta, expected: publicMetaRaw, value: JSON.stringify(pickPublicMeta(state)) },
       { key: KEYS.sessions, expected: sessionsRaw, value: sessionsRaw },
       { key: KEYS.auth, expected: authRaw, value: authRaw },
     ]);
@@ -5528,19 +5615,18 @@ function publicSettings(state: AnyRecord): AnyRecord {
 
 export async function getPublicBooking(kv: Kv, date: string) {
   await ensureMigrated(kv);
-  const state = await loadState(kv, { assets: [] });
-  const settings = publicSettings(state);
+  const meta = await loadPublicMeta(kv);
   const today = todayMakassar();
   const wanted = isValidDate(date) ? date : today;
   return {
     today,
     date: wanted,
-    practiceName: str(settings["practiceName"]) || "TPMB Mandiri",
-    bidanName: str(settings["bidanName"]),
-    sipb: str(settings["sipb"]),
-    address: str(settings["address"]),
-    schedule: str(settings["schedule"]),
-    phone: str(settings["phone"]),
+    practiceName: meta.practiceName || "TPMB Mandiri",
+    bidanName: meta.bidanName,
+    sipb: meta.sipb,
+    address: meta.address,
+    schedule: meta.schedule,
+    phone: meta.phone,
   };
 }
 
@@ -5580,8 +5666,7 @@ export async function submitPublicBooking(kv: Kv, input: BookingInput) {
     throw new Error("Booking hanya dibuka sampai 90 hari ke depan.");
   }
 
-  const state = await loadState(kv, { assets: [] });
-  const settings = publicSettings(state);
+  const meta = await loadPublicMeta(kv);
   // Booking publik hanya halaman daftar (keputusan pemilik 20 Des 2026):
   // pasien tidak memilih layanan dan tidak melihat biaya. Layanan dan
   // tarif ditentukan bidan di dalam aplikasi saat konfirmasi/periksa,
@@ -5680,8 +5765,8 @@ export async function submitPublicBooking(kv: Kv, input: BookingInput) {
   return {
     name,
     date: input.date,
-    practicePhone: str(settings["phone"]),
-    practiceName: str(settings["practiceName"]) || "TPMB Mandiri",
+    practicePhone: meta.phone,
+    practiceName: meta.practiceName || "TPMB Mandiri",
   };
 }
 

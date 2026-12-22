@@ -159,6 +159,7 @@ describe("cloudflare tahap 3 batch atomik", () => {
     store.set(sec.KEYS.audit, "[]");
     store.set(sec.KEYS.auth, "{}");
     const setup = await sec.setupFirstPin(kv, "246810");
+    calls.length = 0; // setupFirstPin kini atomik claimAll; hitung batch simpan saja
     const next = JSON.stringify({ settings: { practiceName: "TPMB Samaran Baru" }, patients: [] });
     const saved = await sec.saveAppState(kv, setup.token, next, 0);
     expect(saved.version).toBe(1);
@@ -185,6 +186,7 @@ describe("cloudflare tahap 3 batch atomik", () => {
     store.set(sec.KEYS.audit, "[]");
     store.set(sec.KEYS.auth, "{}");
     const setup = await sec.setupFirstPin(kv, "246810");
+    batches.length = 0; // setupFirstPin kini atomik claimAll; hitung batch reset saja
     const res = await sec.resetData(kv, setup.token);
     expect(res.version).toBe(4);
     expect(batches.length).toBe(1);
