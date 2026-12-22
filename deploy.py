@@ -43,14 +43,15 @@ CHUNK_SIZE = 124000
 LOCK_TTL_SECONDS = 1800
 
 
-def validate_config(db_id=None, script=None):
+def validate_config(db_id=None, script=None, allow_empty_db=False):
     """Tolak DB_ID/SCRIPT tak sah sebelum disisipkan ke kode JS."""
     db_id = DB_ID if db_id is None else db_id
     script = SCRIPT if script is None else script
-    try:
-        uuid.UUID(str(db_id))
-    except (ValueError, AttributeError, TypeError):
-        raise SystemExit("DITOLAK: DB_ID bukan UUID yang sah (set TPMB_D1_DATABASE_ID)")
+    if not (allow_empty_db and db_id == ""):
+        try:
+            uuid.UUID(str(db_id))
+        except (ValueError, AttributeError, TypeError):
+            raise SystemExit("DITOLAK: DB_ID bukan UUID yang sah (set TPMB_D1_DATABASE_ID)")
     if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", str(script)):
         raise SystemExit("DITOLAK: SCRIPT bukan nama Worker yang sah")
 
@@ -316,7 +317,7 @@ def main(argv=None):
                         help="cek segar + hash + metadata saja, tanpa API Cloudflare")
     parser.add_argument("--root", default=str(ROOT), help="folder proyek (uji)")
     args = parser.parse_args(argv)
-    validate_config()
+    validate_config(allow_empty_db=args.dry_run)
     root = pathlib.Path(args.root)
     worker = check_fresh(root)
     data = worker.read_bytes()

@@ -96,7 +96,8 @@ window.TPMB_TAHAP4 = (function () {
       turnstileToken = '';
       const renderWidget = () => {
         const el = document.getElementById('bk-turnstile');
-        if (!el || !window.turnstile) return;
+        if (!el || !window.turnstile || el.dataset.tsMounted) return;
+        el.dataset.tsMounted = '1';
         try {
           turnstileWidgetId = window.turnstile.render(el, {
             sitekey: turnstileSiteKey,

@@ -39,7 +39,7 @@ describe("5 bug klien + deploy.py", () => {
   test("deploy.py validasi + json.dumps, tanpa interpolasi mentah", () => {
     const s = read("deploy.py");
     expect(s).toContain("def validate_config");
-    expect(s).toContain("validate_config()");
+    expect(s).toContain("validate_config(allow_empty_db=args.dry_run)");
     expect(s).toContain("json.dumps(DB_ID)");
     expect(s).toContain("json.dumps(SCRIPT)");
     expect(s).not.toContain("{DB_ID}");

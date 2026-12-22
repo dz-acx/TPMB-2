@@ -71,6 +71,7 @@ declare global {
     __TPMB_SUBMIT_BOOKING__?: (input: {
       name: string; phone: string; date: string;
       time: string; note: string; website: string;
+      'cf-turnstile-response'?: string;
     }) => Promise<unknown>;
     __TPMB_PUBLIC_DISPLAY__?: (date: string) => Promise<unknown>;
     __TPMB_SATUSEHAT__?: {
