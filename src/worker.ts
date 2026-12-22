@@ -1,0 +1,476 @@
+// Worker Aplikasi Bidan TPMB (profil Cloudflare pmb, alamat uji).
+// Port setia dari Space aplikasi-bidan-tpmb: logika keamanan dan bridging
+// SATUSEHAT memakai berkas security.ts/satusehat.ts yang sama persis;
+// yang diganti hanya lapisan transport (POST /actions) dan penyimpanan
+// (tabel settings di D1 lewat binding DB). Aset statis dilayani binding
+// ASSETS. Tidak ada kredensial SATUSEHAT: bridging tetap siap-kirim saja.
+
+import * as sec from "./security";
+import * as satusehat from "./satusehat";
+import { EMBEDDED, ASSET_VERSIONS } from "./assets-embedded";
+
+interface Env {
+  DB: D1Database;
+  // Opsional, belum aktif: isi secret Turnstile lewat dashboard/wrangler
+  // secret dan tambahkan widget di formulir booking sebelum mengaktifkan.
+  // Selama kosong, booking dilindungi honeypot + batas anti-spam server.
+  TURNSTILE_SECRET?: string;
+  // Kunci enkripsi secret SATUSEHAT (Workers Secret, tahap 2). Belum
+  // dipasang: simpan secret SATUSEHAT ditolak sampai kunci ini ada,
+  // supaya secret tidak pernah tersimpan plaintext di D1.
+  SATUSEHAT_SECRET_KEY?: string;
+}
+
+// Pengerasan keamanan lapisan Cloudflare (20 Des 2026):
+// header keamanan di semua jawaban, asal permintaan diperiksa, ukuran
+// kiriman dibatasi, dan batas laju per IP untuk login/booking sebagai
+// lapisan tambahan di atas kunci PIN 5x dan anti-spam booking yang ada.
+const SECURITY_HEADERS: Record<string, string> = {
+  "content-security-policy":
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; " +
+    "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
+  "cross-origin-opener-policy": "same-origin",
+  "x-robots-tag": "noindex, nofollow",
+};
+
+const rateBuckets = new Map<string, number[]>();
+export function __rateLimitedForTest(key: string, max: number, windowMs: number) { return rateLimited(key, max, windowMs); }
+function rateLimited(key: string, max: number, windowMs: number): boolean {
+  const now = Date.now();
+  const hits = (rateBuckets.get(key) ?? []).filter((t) => now - t < windowMs);
+  // Array dibatasi max+1: banjir satu IP tidak membuat filter makin
+  // berat, dan hitungan di atas batas tetap terbaca terbatas.
+  if (hits.length <= max) hits.push(now);
+  rateBuckets.set(key, hits);
+  // Pangkas bertahap, jangan clear() semua (dulu banjir banyak IP
+  // mereset hitungan login/booking isolate ini, audit Cloudflare
+  // 21 Des 2026 #1): buang kunci kedaluwarsa dan sekali-hit (ciri
+  // banjir kunci baru) dulu sampai 4500, kunci berhit banyak seperti
+  // korban tebakan PIN dipertahankan; sisa terakhir kunci tertua.
+  if (rateBuckets.size > 5000) {
+    for (const [k, v] of rateBuckets) {
+      if (rateBuckets.size <= 4500) break;
+      if (k !== key && (v.length <= 1 || now - (v[v.length - 1] ?? 0) >= windowMs)) {
+        rateBuckets.delete(k);
+      }
+    }
+    while (rateBuckets.size > 5000) {
+      const oldest = rateBuckets.keys().next().value as string;
+      if (oldest === key) break;
+      rateBuckets.delete(oldest);
+    }
+  }
+  return hits.length > max;
+}
+
+
+function kv(env: Env): sec.Kv {
+  return {
+    secretKey: env.SATUSEHAT_SECRET_KEY,
+    async read(key: string): Promise<string> {
+      const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?")
+        .bind(key)
+        .first<{ value: string }>();
+      return row?.value ?? "";
+    },
+    async write(key: string, value: string): Promise<void> {
+      await env.DB.prepare(
+        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+        .bind(key, value)
+        .run();
+    },
+    // Klaim bersyarat atomik di D1: tulis hanya bila nilai lama persis
+    // seperti yang dibaca. Inilah yang membuat rebut slot booking
+    // bersamaan hanya dimenangkan satu kiriman (audit black-box #3),
+    // dan klaim simpan state bersamaan hanya dimenangkan satu
+    // kiriman (audit 21 Des 2026 #2). Nilai lama kosong juga mencakup
+    // baris yang belum ada sama sekali (simpan pertama): sisipkan
+    // hanya bila baris belum ada atau masih kosong.
+    async writeIfUnchanged(key: string, expected: string, value: string): Promise<boolean> {
+      const res = expected === ""
+        ? await env.DB.prepare(
+            "INSERT INTO settings (key, value) VALUES (?, ?) " +
+              "ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value = ''",
+          )
+            .bind(key, value)
+            .run()
+        : await env.DB.prepare(
+            "UPDATE settings SET value = ? WHERE key = ? AND value = ?",
+          )
+            .bind(value, key, expected)
+            .run();
+      return (res.meta?.changes ?? 0) === 1;
+    },
+    // Tahap 3: banyak kunci satu transaksi D1 batch().
+    async writeBatch(pairs: [string, string][]): Promise<void> {
+      if (typeof env.DB.batch !== "function") {
+        for (const [key, value] of pairs) await this.write(key, value);
+        return;
+      }
+      await env.DB.batch(pairs.map(([key, value]) =>
+        env.DB.prepare(
+          "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        ).bind(key, value),
+      ));
+    },
+    // Klaim bersyarat banyak kunci satu transaksi, semua-atau-
+    // tidak-sama-sekali: pernyataan gerbang pertama hanya menulis
+    // token acak bila SEMUA nilai lama masih persis expected;
+    // pernyataan berikutnya hanya menulis bila token itu ada.
+    // Gerbang gagal = tidak ada kunci berubah. Cara lama (tiap
+    // pernyataan menjaga semua nilai baru sebelumnya) menggandakan
+    // nilai besar di tiap pernyataan dan tetap bisa menulis
+    // sebagian bila kunci tengah berubah; gerbang mengikat total
+    // kiriman sebesar isi klaim itu sendiri (akar D1 #7).
+    async claimBatch(writes: { key: string; expected: string; value: string }[]): Promise<boolean> {
+      if (typeof env.DB.batch !== "function") {
+        // Tanpa transaksi batch: periksa semua syarat dulu, lalu
+        // tulis bersyarat; kegagalan di tengah me-rollback kunci
+        // yang sudah tertulis (hanya bila nilainya masih nilai
+        // kita) supaya penolakan tidak meninggalkan tulisan sebagian.
+        for (const w of writes) {
+          if ((await this.read(w.key)) !== w.expected) return false;
+        }
+        const done: typeof writes = [];
+        for (const w of writes) {
+          if (w.expected === w.value) continue;
+          if (!(await this.writeIfUnchanged(w.key, w.expected, w.value))) {
+            for (const d of done.reverse()) {
+              await this.writeIfUnchanged(d.key, d.value, d.expected).catch(() => false);
+            }
+            return false;
+          }
+          done.push(w);
+        }
+        // Kunci penjaga (nilai sama) diperiksa ulang terakhir:
+        // berubah di tengah = rollback semua tulisan kita.
+        for (const w of writes) {
+          if (w.expected === w.value && (await this.read(w.key)) !== w.expected) {
+            for (const d of done.reverse()) {
+              await this.writeIfUnchanged(d.key, d.value, d.expected).catch(() => false);
+            }
+            return false;
+          }
+        }
+        return true;
+      }
+      // Baris expected kosong dibuat dulu sebagai baris "" (sisip
+      // hanya bila belum ada/kosong) supaya syarat gerbang seragam
+      // EXISTS(key, expected) untuk semua kunci, termasuk potongan
+      // state dan kunci aset yang belum pernah ada.
+      const gateKey = "tpmb_claim_gate";
+      const emptyKeys = [gateKey, ...writes.filter((w) => w.expected === "").map((w) => w.key)];
+      await env.DB.batch(emptyKeys.map((key) =>
+        env.DB.prepare(
+          "INSERT INTO settings (key, value) VALUES (?, ?) " +
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value = ''",
+        ).bind(key, ""),
+      ));
+      const tokenBytes = new Uint8Array(16);
+      crypto.getRandomValues(tokenBytes);
+      const token = Array.from(tokenBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+      const conds = writes.map(() =>
+        "EXISTS (SELECT 1 FROM settings WHERE key = ? AND value = ?)",
+      ).join(" AND ");
+      const stmts = [
+        env.DB.prepare(
+          "INSERT INTO settings (key, value) SELECT ?, ? WHERE " +
+            "(NOT EXISTS (SELECT 1 FROM settings WHERE key = ?) OR " +
+            "EXISTS (SELECT 1 FROM settings WHERE key = ? AND value = ''))" +
+            (conds ? ` AND ${conds}` : "") +
+            " ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value = ''",
+        ).bind(gateKey, token, gateKey, gateKey,
+          ...writes.flatMap((w) => [w.key, w.expected])),
+        ...writes.map((w) =>
+          env.DB.prepare(
+            "UPDATE settings SET value = ? WHERE key = ? AND value = ? " +
+              "AND EXISTS (SELECT 1 FROM settings WHERE key = ? AND value = ?)",
+          ).bind(w.value, w.key, w.expected, gateKey, token),
+        ),
+        // Gerbang dikosongkan lagi dalam transaksi yang sama;
+        // token tidak pernah terlihat di luar klaim ini.
+        env.DB.prepare(
+          "UPDATE settings SET value = ? WHERE key = ? AND value = ?",
+        ).bind("", gateKey, token),
+      ];
+      const results = await env.DB.batch(stmts);
+      return results.every((r) => (r.meta?.changes ?? 0) === 1);
+    },
+  };
+}
+
+type Args = Record<string, any>;
+
+// Allowlist aksi TANPA pewarisan Object.prototype (audit black-box #1):
+// objek biasa membuat nama "constructor" lolos lookup dan mengembalikan
+// env server. Map hanya mengenal nama yang didaftarkan eksplisit di sini.
+const ACTIONS = new Map<string, (env: Env, a: Args, ip: string) => Promise<unknown>>(Object.entries({
+  getBootstrap: (env) => sec.getBootstrap(kv(env)),
+  login: (env, a, ip) => sec.login(kv(env), a.role, String(a.pin ?? ""), ip),
+  setupFirstPin: (env, a) => sec.setupFirstPin(kv(env), String(a.pin ?? "")),
+  logout: async (env, a) => {
+    await sec.logout(kv(env), String(a.token ?? ""));
+    return { ok: true };
+  },
+  setPin: (env, a) => sec.setPin(kv(env), String(a.token ?? ""), a.target, String(a.pin ?? "")),
+  createRecoveryCode: (env, a) => sec.createRecoveryCode(kv(env), String(a.token ?? "")),
+  // Kode pemulihan hanya menerbitkan sesi terbatas untuk mengatur
+  // PIN baru lewat setPin; PIN baru tidak diterima di aksi ini.
+  recoverPin: (env, a, ip) => sec.recoverPin(kv(env), String(a.code ?? ""), ip),
+  getAppState: (env, a) => sec.getAppState(kv(env), String(a.token ?? "")),
+  saveAppState: (env, a) =>
+    sec.saveAppState(
+      kv(env),
+      String(a.token ?? ""),
+      String(a.stateJson ?? ""),
+      Number(a.baseVersion ?? 0),
+      typeof a.baseHash === "string" ? a.baseHash : undefined,
+    ),
+  resetData: (env, a) => sec.resetData(kv(env), String(a.token ?? "")),
+  restoreState: (env, a) => sec.restoreState(kv(env), String(a.token ?? ""), String(a.stateJson ?? "")),
+  setSatusehatSecret: (env, a) =>
+    sec.setSatusehatSecret(kv(env), String(a.token ?? ""), String(a.secret ?? "")),
+  getSatusehatStatus: (env, a) => satusehat.getSatusehatStatus(kv(env), String(a.token ?? "")),
+  saveSatusehatConfig: (env, a) =>
+    satusehat.saveSatusehatConfig(kv(env), String(a.token ?? ""), {
+      environment: a.environment === "production" ? "production" : "sandbox",
+      organizationId: String(a.organizationId ?? ""),
+      clientId: String(a.clientId ?? ""),
+      practitionerIhs: String(a.practitionerIhs ?? ""),
+      locationId: String(a.locationId ?? ""),
+    }),
+  saveSatusehatPreparation: (env, a) =>
+    satusehat.saveSatusehatPreparation(kv(env), String(a.token ?? ""), String(a.key ?? ""), String(a.time ?? ""), a.icd10 ?? []),
+  queueSatusehat: (env, a) => satusehat.queueSatusehat(kv(env), String(a.token ?? ""), String(a.key ?? "")),
+  unqueueSatusehat: (env, a) => satusehat.unqueueSatusehat(kv(env), String(a.token ?? ""), String(a.key ?? "")),
+  previewSatusehat: (env, a) => satusehat.previewSatusehat(kv(env), String(a.token ?? ""), String(a.key ?? "")),
+  sendSatusehat: (env, a) => satusehat.sendSatusehat(kv(env), String(a.token ?? ""), String(a.key ?? "")),
+  sendSatusehatQueue: (env, a) => satusehat.sendSatusehatQueue(kv(env), String(a.token ?? "")),
+  getClinicBookings: (env, a) => sec.getClinicBookings(kv(env), String(a.token ?? "")),
+  getPublicBooking: (env, a) => sec.getPublicBooking(kv(env), String(a.date ?? "")),
+  submitPublicBooking: (env, a) =>
+    sec.submitPublicBooking(kv(env), {
+      name: String(a.name ?? ""),
+      phone: String(a.phone ?? ""),
+      date: String(a.date ?? ""),
+      time: String(a.time ?? ""),
+      note: String(a.note ?? ""),
+      website: String(a.website ?? ""),
+    }),
+  getPublicDisplay: (env, a) => sec.getPublicDisplay(kv(env), String(a.date ?? "")),
+}));
+
+// Pengalihan http -> https (audit 21 Des 2026 #12): host publik
+// (workers.dev sekarang, domain sendiri nanti) yang dibuka lewat http
+// dialihkan 308 ke alamat https yang sama persis (path + query utuh;
+// 308 mempertahankan metode, jadi POST /actions tidak berubah jadi
+// GET). Fragment (#booking) tidak pernah sampai ke sini dan peramban
+// menerapkannya lagi pada alamat tujuan.
+// Anti-loop: alamat yang sudah https tidak pernah dialihkan. Host
+// lokal uji (localhost/127.0.0.1/::1/*.localhost) dibebaskan supaya
+// uji lokal lewat http tetap jalan. Di balik proxy lokal yang
+// mengakhiri TLS lalu meneruskan http, skema asal dibaca dari
+// cf-visitor (dipasang Cloudflare, tidak bisa dipalsukan pengunjung
+// yang lewat Cloudflare) atau, hanya bila tidak ada cf-connecting-ip
+// (artinya bukan lalu lintas Cloudflare asli), dari x-forwarded-proto
+// proxy lokal itu. Pengunjung Cloudflare yang memalsukan
+// x-forwarded-proto tetap dialihkan karena cf-connecting-ip hadir
+// dan cf-visitor tidak menyatakan https.
+function isLocalHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h.endsWith(".localhost") ||
+    h === "127.0.0.1" || h === "::1" || h === "0.0.0.0";
+}
+
+function httpsRedirect(request: Request, url: URL): Response | null {
+  if (url.protocol !== "http:" || isLocalHost(url.hostname)) return null;
+  const cfVisitor = request.headers.get("cf-visitor");
+  if (cfVisitor) {
+    try {
+      if (JSON.parse(cfVisitor)?.scheme === "https") return null;
+    } catch { /* cf-visitor rusak: abaikan, pakai skema alamat */ }
+  } else if (!request.headers.get("cf-connecting-ip")) {
+    const forwarded = (request.headers.get("x-forwarded-proto") ?? "")
+      .split(",")[0].trim().toLowerCase();
+    if (forwarded === "https") return null;
+  }
+  const target = new URL(url.href);
+  target.protocol = "https:";
+  if (target.port === "80") target.port = "";
+  return new Response(null, {
+    status: 308,
+    headers: {
+      location: target.href,
+      "cache-control": "no-store",
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
+// Batas kiriman berbasis aliran (audit 21 Des 2026 #13, temuan lama
+// black-box #4): badan dibaca potong demi potong dan pembacaan
+// BERHENTI (aliran dibatalkan) begitu total melewati batas, walau
+// tanpa Content-Length / chunked / Content-Length berbohong kecil.
+// Yang ditampung tidak pernah lebih dari batas itu sendiri, jadi
+// kiriman raksasa tidak menumpuk di memori. Kiriman sah di bawah
+// atau tepat pada batas (termasuk cadangan besar yang wajar) dibaca
+// utuh seperti sebelumnya.
+const MAX_BODY_BYTES = 22_000_000;
+
+type BodyResult =
+  | { ok: true; text: string }
+  | { ok: false; status: 400 | 413 };
+
+async function readBodyLimited(request: Request): Promise<BodyResult> {
+  // Jalan pintas: Content-Length jujur yang sudah melewati batas
+  // ditolak tanpa membaca badan sama sekali.
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES)
+    return { ok: false, status: 413 };
+  if (!request.body) return { ok: false, status: 400 };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        // Potongan yang melewati batas tidak ditampung dan aliran
+        // dibatalkan: pengirim berhenti dibaca di titik ini.
+        try { await reader.cancel(); } catch { /* aliran sudah putus */ }
+        return { ok: false, status: 413 };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, status: 400 };
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder().decode(bytes) };
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...SECURITY_HEADERS,
+    },
+  });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const redirect = httpsRedirect(request, url);
+    if (redirect) return redirect;
+    if (url.pathname === "/actions") {
+      if (request.method !== "POST") return json({ ok: false, error: "Metode tidak diizinkan." }, 405);
+      const origin = request.headers.get("origin");
+      if (origin && origin !== url.origin) return json({ ok: false, error: "Asal permintaan tidak diizinkan." }, 403);
+      if (!(request.headers.get("content-type") ?? "").includes("application/json"))
+        return json({ ok: false, error: "Kiriman tidak valid." }, 415);
+      const body = await readBodyLimited(request);
+      if (!body.ok)
+        return json(
+          { ok: false, error: body.status === 413 ? "Kiriman terlalu besar." : "Kiriman tidak valid." },
+          body.status,
+        );
+      let rawPayload: unknown;
+      try {
+        rawPayload = JSON.parse(body.text);
+      } catch {
+        return json({ ok: false, error: "Kiriman tidak valid." }, 400);
+      }
+      // Badan wajib objek JSON biasa (audit black-box #2): null, array,
+      // string, dan angka ditolak 400 generik, bukan error 500.
+      if (!rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload))
+        return json({ ok: false, error: "Kiriman tidak valid." }, 400);
+      const payload = rawPayload as { action?: unknown; args?: unknown };
+      if (payload.args !== undefined &&
+          (!payload.args || typeof payload.args !== "object" || Array.isArray(payload.args)))
+        return json({ ok: false, error: "Kiriman tidak valid." }, 400);
+      const handler = typeof payload.action === "string" ? ACTIONS.get(payload.action) : undefined;
+      if (!handler) return json({ ok: false, error: "Aksi tidak dikenal." }, 404);
+      const ip = request.headers.get("cf-connecting-ip") ?? "tanpa-ip";
+      const action = String(payload.action);
+      // Batas laju login per IP+peran, sejalan ember kunci PIN di
+      // security.ts: tebakan peran satu tidak mengunci peran lain
+      // dari jaringan yang sama.
+      const loginRole = (payload.args as Args | undefined)?.role;
+      const loginBucket = loginRole === "bidan" || loginRole === "asisten" ? loginRole : "lain";
+      if (action === "login" && rateLimited(`login:${ip}:${loginBucket}`, 20, 10 * 60_000))
+        return json({ ok: false, error: "Terlalu banyak percobaan masuk. Tunggu beberapa menit." }, 429);
+      if (action === "submitPublicBooking" && rateLimited(`booking:${ip}`, 5, 10 * 60_000))
+        return json({ ok: false, error: "Terlalu banyak booking dari jaringan ini. Tunggu beberapa menit." }, 429);
+      // Batas laju aksi berat/publik lain (audit pra-deploy #6),
+      // per IP per 10 menit, longgar untuk pemakaian klinik sah
+      // (polling booking/display beberapa detik sekali tetap jauh
+      // di bawahnya) tetapi menutup banjir kripto/penyiapan PIN
+      // dan pembacaan publik berulang tanpa henti.
+      const RATE_LIMITS = new Map<string, number>([
+        ["setupFirstPin", 10], ["recoverPin", 20], ["setPin", 60],
+        ["createRecoveryCode", 60], ["resetData", 30], ["restoreState", 30],
+        ["setSatusehatSecret", 60], ["sendSatusehat", 120],
+        ["sendSatusehatQueue", 60], ["saveAppState", 600],
+        ["getAppState", 600], ["getClinicBookings", 900],
+        ["getBootstrap", 300], ["getPublicBooking", 600],
+        ["getPublicDisplay", 900],
+      ]);
+      const limit = RATE_LIMITS.get(action);
+      if (limit !== undefined && rateLimited(`${action}:${ip}`, limit, 10 * 60_000))
+        return json({ ok: false, error: "Terlalu banyak permintaan. Tunggu beberapa menit." }, 429);
+      if (rateLimited(`semua:${ip}`, 3000, 10 * 60_000))
+        return json({ ok: false, error: "Terlalu banyak permintaan. Tunggu beberapa menit." }, 429);
+      try {
+        const result = await handler(env, (payload.args ?? {}) as Args, ip);
+        return json({ ok: true, result });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Terjadi kesalahan. Coba lagi.";
+        // Konflik simpan bersamaan dijawab 409 dengan kode yang bisa
+        // dikenali klien; penolakan lain tetap 400 seperti sebelumnya.
+        if (err instanceof sec.ConflictError) {
+          return json({ ok: false, error: message, code: err.code }, 409);
+        }
+        return json({ ok: false, error: message }, 400);
+      }
+    }
+    // Selain /actions: aset statis aplikasi tertanam di Worker.
+    if (request.method !== "GET" && request.method !== "HEAD")
+      return json({ ok: false, error: "Metode tidak diizinkan." }, 405);
+    const path = url.pathname === "/" ? "/index.html" : url.pathname;
+    const asset = Object.hasOwn(EMBEDDED, path) ? EMBEDDED[path] : undefined;
+    if (!asset) return json({ ok: false, error: "Tidak ditemukan." }, 404);
+    const bin = atob(asset.b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    // Cache aset berversi hash (bank-poles-web #1 bagian 4): app.js/app.css
+    // yang diminta dengan ?v= cocok hash build ini boleh di-cache setahun
+    // immutable; HTML dan aset tanpa penanda cocok tetap no-cache agar
+    // selalu menunjuk versi terbaru. API tetap no-store di json().
+    const versioned = Object.hasOwn(ASSET_VERSIONS, path) && url.searchParams.get("v") === ASSET_VERSIONS[path];
+    return new Response(request.method === "HEAD" ? null : bytes, {
+      headers: {
+        "content-type": asset.type,
+        "cache-control": versioned ? "public, max-age=31536000, immutable" : "no-cache",
+        ...SECURITY_HEADERS,
+      },
+    });
+  },
+};

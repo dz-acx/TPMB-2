@@ -1,0 +1,24 @@
+name = "tpmb-bidan"
+main = "src/worker.ts"
+compatibility_date = "2026-12-20"
+workers_dev = true
+preview_urls = false
+
+[observability]
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+
+[observability.issues]
+enabled = true
+
+[observability.traces]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tpmb-bidan"
+database_id = "GANTI_DENGAN_ID_D1_ANDA"

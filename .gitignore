@@ -1,0 +1,10 @@
+node_modules/
+dist/
+__pycache__/
+.env
+.env.*
+.dev.vars
+.deploy.lock
+public/assets/
+.wrangler/
+*.log

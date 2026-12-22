@@ -1,0 +1,21 @@
+{
+  "name": "aplikasi-bidan-tpmb",
+  "private": false,
+  "type": "module",
+  "packageManager": "bun@1.4.4",
+  "scripts": {
+    "build": "bun build.mjs && python3 embed.py && bun build.mjs",
+    "deploy": "python3 deploy.py",
+    "deploy:dry-run": "python3 deploy.py --dry-run"
+  },
+  "dependencies": {
+    "react": "19.2.5",
+    "react-dom": "19.2.5"
+  },
+  "devDependencies": {
+    "bun-plugin-tailwind": "0.0.15",
+    "tailwindcss": "4.1.13",
+    "tailwindcss-safe-area": "1.3.0",
+    "typescript": "5.6.3"
+  }
+}

@@ -1,0 +1,2928 @@
+/* ==========================================================================
+   Aplikasi Bidan TPMB — lapisan gaya NEUMORPHISM (20 Des 2026)
+   --------------------------------------------------------------------------
+   Kulit tampilan saja yang berubah, mengikuti usulan Stitch yang disetujui
+   pemilik (acuan desain neumorphism). Seluruh nama kelas, struktur
+   DOM, menu, logika, dan login tetap persis seperti aplikasi sumber; berkas
+   inilah satu-satunya yang menentukan rupa semua layar.
+
+   Resep neumorphism-nya:
+   - Satu latar menerus abu-biru lembut #E6EBF0, termasuk sidebar & topbar.
+   - Kartu/panel/tombol sewarna latar dan timbul lembut: bayangan terang
+     (#FFFFFF) di kiri-atas, abu lembut (#B8C2CC) di kanan-bawah.
+   - Input, select, textarea, kepala tabel, dan menu aktif tertekan ke dalam
+     (inset shadow dengan arah terbalik).
+   - Teal hanya untuk tombol utama, menu aktif, dan aksen status; teks tetap
+     slate gelap supaya terbaca jelas untuk pemakaian klinis.
+   - Kertas cetak (surat, etiket, struk, QR) tetap putih, dan saat print
+     semua bayangan dimatikan.
+   ========================================================================== */
+
+/* Satu-satunya sumber token aplikasi. theme.css hanya memuat Tailwind,
+   dan modul legacy tidak lagi membawa warna keras untuk layar (kertas
+   cetak dan QR memang tetap hitam di atas putih). Alasan tiap pilihan ada
+   di DESIGN.md. */
+:root {
+  color-scheme: light;
+  /* Huruf sistem: perangkat klinik beragam, dan huruf yang sudah ada
+     di perangkat tidak pernah berkedip berganti di tengah pengisian. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bg: #e6ebf0;
+  --text: #1c2b3a;          /* 12,02:1 di atas --bg */
+  --text-soft: #33475c;     /* 7,97:1, menu dan teks sekunder tegas */
+  --text-muted: #47586b;    /* 6,09:1 */
+  --placeholder: #52657a;   /* 5,00:1, dulu 4,32:1 dan gagal WCAG AA */
+  /* Tepi komponen, dilembutkan lagi 20 Des 2026 atas keluhan pemilik sendiri:
+     garis 1px mengelilingi hasil perbaikan kontras (kartu 3,08:1, kontrol
+     3,79:1) membuat aplikasi terbaca seperti kartu bergaris biasa dan
+     kesan timbul-tenggelamnya hilang. Jalan tengah yang dipilih pemilik:
+     kartu, panel, dan permukaan yang hanya dibaca kini tanpa garis sama
+     sekali, murni bayangan ganda. Garis hanya tinggal di kontrol yang
+     harus terlihat bisa ditekan atau diisi, dan di sana pun ia bukan
+     bingkai: sisi tempat bayangan jatuh membawa garis gelap 3,08:1,
+     sisi yang kena cahaya putih. Tepinya karena itu terbaca sebagai tepi
+     bayangan, bukan garis gambar, sementara batas kontrolnya tetap
+     memikul syarat 3:1 (WCAG 1.4.11) di sisi gelapnya. Urutan nilainya
+     urutan border-color: atas, kanan, bawah, kiri. */
+  --edge-shadow: #74879a; /* 3,08:1 di atas --bg, hanya sisi bayangan kontrol */
+  --edge-light: #ffffff;  /* 1,20:1, sisi kontrol yang kena cahaya */
+  /* Timbul: cahaya di kiri-atas, bayangan di kanan-bawah. */
+  --edge-raised: var(--edge-light) var(--edge-shadow) var(--edge-shadow) var(--edge-light);
+  /* Cekung: arahnya terbalik, bayangan masuk dari kiri-atas. */
+  --edge-inset: var(--edge-shadow) var(--edge-light) var(--edge-light) var(--edge-shadow);
+  --divider: #c3ced9;       /* garis pemisah baris, bukan batas komponen */
+  --primary: #0f766e;       /* 4,56:1 di atas --bg, putih di atasnya 5,47:1 */
+  --primary-hover: #115e59;
+  --primary-light: #d3ece9;
+  --success: #146c43;
+  --success-strong: #14532d;
+  --success-bg: #d5eddf;
+  --warning: #92400e;
+  --warning-strong: #7c2d12;
+  --warning-bg: #f6e3c2;
+  --danger: #a61c1c;
+  --danger-strong: #7f1d1d;
+  --danger-btn: #991b1b;
+  --danger-bg: #f6d9d7;
+  --info: #075985;
+  --info-bg: #d2e6f3;
+  --wa: #15803d;
+  --toast-bg: #24384c;
+  --toast-text: #f2f6f9;
+  --scrim: rgba(51, 71, 92, 0.45);
+  --readonly-bg: #dde5ec;
+  --paper: #ffffff;
+
+  /* Radius jadi alat hierarki, bukan satu ukuran untuk semua: kartu 16,
+     kontrol 10, label status dan menu tetap pil karena memang kapsul. */
+  --radius: 16px;
+  --radius-control: 10px;
+  --radius-dialog: 18px;
+
+  /* Bayangan ganda khas neumorphism, dan sejak garis kartu dilepas
+     bayangan inilah satu-satunya yang menggambar tepinya. Dosisnya karena
+     itu dikembalikan ke acuan Stitch yang dipilih (6/12, sempat
+     diturunkan ke 4/9 saat garis masih memikul batasnya) dan sisi gelapnya
+     diperdalam sedikit, dari #b8c2cc (1,51:1) ke #a9b8c6 (1,69:1).
+     Angka itu memang di bawah 3:1 dan itu disengaja untuk permukaan yang
+     hanya dibaca: kesan neumorphism dan garis 3:1 mengelilingi tidak bisa
+     hidup bersama, dan pemilik memilih kesannya. Kontrol tidak ikut
+     dikorbankan, karena tepi bayangannya sendiri tetap 3,08:1. */
+  --neu-light: #ffffff;
+  --neu-dark: #a9b8c6;
+  --neu-raised: -6px -6px 12px var(--neu-light), 6px 6px 12px var(--neu-dark);
+  --neu-raised-md: -4px -4px 9px var(--neu-light), 4px 4px 9px var(--neu-dark);
+  --neu-raised-sm: -3px -3px 7px var(--neu-light), 3px 3px 7px var(--neu-dark);
+  --neu-inset: inset 4px 4px 8px var(--neu-dark), inset -4px -4px 8px var(--neu-light);
+  --neu-inset-sm: inset 2px 2px 5px var(--neu-dark), inset -2px -2px 5px var(--neu-light);
+  --neu-pressed-color: inset 2px 2px 5px rgba(0, 0, 0, 0.28), inset -2px -2px 5px rgba(255, 255, 255, 0.18);
+
+  /* Gerak tekan (20 Des 2026, atas permintaan pemilik supaya lebih hidup).
+     150ms ease-out mengikuti Modern Web Guidance Google Chrome @1.0.2
+     (natural-interactions: "transition: box-shadow 150ms ease-out, scale
+     150ms ease-out") dan better-ui. Skalanya 0,98 + turun 1px sesuai
+     spesifikasi yang dipilih — sengaja lebih lembut daripada 0,96
+     di better-ui, karena menu sampingnya selebar panel dan aplikasi ini
+     dipakai klinis seharian. Transform tidak menyentuh layout, jadi
+     tetangga tombol tidak pernah ikut bergeser. */
+  --press-motion: 150ms ease-out;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  /* Elemen terfokus tidak mendarat di bawah topbar lengket. */
+  scroll-padding-top: 110px;
+  /* Latar sewarna aplikasi sejak bingkai pertama, termasuk selama muat
+     ulang perpindahan booking <-> layar kunci: tidak ada kedip putih. */
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+  /* Teks panjang tanpa spasi (NIK, tautan) membungkus, bukan meluber. */
+  overflow-wrap: break-word;
+  font-family: var(--font-sans);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+#app-shell {
+  display: flex;
+  min-height: 100vh;
+}
+
+/* Fokus keyboard harus tetap jelas: batas neumorphism sendiri terlalu
+   lembut untuk dijadikan satu-satunya penanda. */
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Kontrol sudah menggambar keadaan tekannya sendiri, jadi kilat abu bawaan
+   peramban HP dimatikan supaya tidak menggandakan efeknya (better-ui). */
+button, a, .autocomplete-item, .checkbox-item, input[type="file"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Petunjuk pakai dipasang sekali di lapisan dasar, bukan per komponen
+   (anti-slop R-39). Reset Tailwind mengembalikan tombol ke kursor panah,
+   jadi tanpa aturan ini separuh aplikasi terasa seperti teks biasa. */
+a[href], button:not(:disabled), summary, select:not(:disabled),
+label[for], .checkbox-item, .autocomplete-item,
+input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled),
+input[type="file"]:not(:disabled) {
+  cursor: pointer;
+}
+button:disabled, select:disabled, input:disabled, textarea:disabled {
+  cursor: not-allowed;
+}
+
+::selection {
+  background: var(--primary-light);
+  color: var(--text);
+}
+input, textarea {
+  caret-color: var(--primary);
+}
+
+/* Angka klinik dan rupiah berbaris rapi antarbaris. */
+table, .stat-value, .display-number, .save-status {
+  font-variant-numeric: tabular-nums;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Jalan pintas keyboard melewati 20 menu. Tombol, bukan tautan pagar,
+   karena pagar di aplikasi ini milik rute #booking dan #display. */
+.skip-link {
+  position: absolute;
+  left: 14px;
+  top: -60px;
+  z-index: 90;
+  padding: 10px 16px;
+  border: 1px solid;
+  border-color: var(--edge-raised);
+  border-radius: var(--radius-control);
+  background: var(--bg);
+  color: var(--primary);
+  font: inherit;
+  font-weight: 700;
+  box-shadow: var(--neu-raised-md);
+}
+.skip-link:focus-visible {
+  top: 10px;
+}
+
+/* Ikon satu set (icons.ts): 19px di samping teks 13-14px, tidak pernah
+   menyusut, dan sejajar optik dengan baris teksnya. */
+.tpmb-icon {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: -4px;
+}
+.tpmb-icon.icon-lg {
+  width: 30px;
+  height: 30px;
+}
+.btn .tpmb-icon, .card-title .tpmb-icon, .nav-item .tpmb-icon {
+  vertical-align: 0;
+}
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.card-title .tpmb-icon {
+  color: var(--primary);
+}
+
+/* ------------------------------------------------------------------ Sidebar */
+.sidebar {
+  width: 252px;
+  background: var(--bg);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: 5px 0 14px rgba(169, 184, 198, 0.55);
+  z-index: 30;
+}
+
+.sidebar::-webkit-scrollbar {
+  width: 4px;
+}
+.sidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar::-webkit-scrollbar-thumb {
+  background: var(--neu-dark);
+  border-radius: 9999px;
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 16px 14px;
+}
+
+.brand-badge {
+  background: var(--primary);
+  color: #fff;
+  font-weight: 700;
+  font-size: 13px;
+  padding: 9px 11px;
+  border-radius: var(--radius-control);
+  letter-spacing: 0.5px;
+  box-shadow: var(--neu-raised-sm);
+  flex-shrink: 0;
+}
+
+.brand-title {
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.2;
+  color: var(--text);
+}
+
+.brand-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.nav-list {
+  padding: 6px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.nav-group-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-muted);
+  padding: 14px 10px 5px;
+  font-weight: 600;
+}
+
+.nav-item {
+  width: 100%;
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  background: var(--bg);
+  /* Menu yang tidak aktif menyatu rata dengan panelnya, tanpa garis dan
+     tanpa bayangan; dua puluh pil bergaris adalah yang paling keras
+     membunuh kesan neumorphism-nya. Garis transparannya tetap dipasang
+     sejak awal supaya menu aktif tidak menggeser tetangganya 1px. */
+  border: 1px solid transparent;
+  color: var(--text-soft);
+  padding: 8px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 13.5px;
+  font-family: inherit;
+  transition: box-shadow var(--press-motion), color var(--press-motion),
+    border-color var(--press-motion), transform var(--press-motion);
+}
+.nav-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.nav-label {
+  min-width: 0;
+  flex: 1;
+}
+
+/* Angka booking yang menunggu di menu Antrean. Bentuknya pil terisi
+   warna bahaya dengan angka putih, bukan titik kecil: jumlahnya yang
+   menentukan mendesak atau tidak, dan warnanya bukan satu-satunya
+   penanda karena angkanya sendiri terbaca. */
+.nav-badge {
+  flex-shrink: 0;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--danger-btn);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.nav-item:hover {
+  color: var(--text);
+  box-shadow: var(--neu-raised-sm);
+}
+
+/* Menu aktif tertekan ke dalam dengan teks teal. Penandanya bukan warna
+   saja: bentuknya cekung dengan tepi bayangan di kiri-atas dan teksnya
+   menebal, jadi ia tetap terbaca tanpa membedakan teal dari slate. */
+.nav-item.active {
+  background: var(--bg);
+  color: var(--primary);
+  font-weight: 700;
+  border-color: var(--edge-inset);
+  box-shadow: var(--neu-inset-sm);
+}
+
+/* Menu yang sedang ditekan tenggelam ke permukaan, sama seperti menu aktif
+   yang akan ditujunya — sebelumnya menu samping tidak punya keadaan tekan
+   sama sekali. */
+.nav-item:active:not(:disabled) {
+  color: var(--primary);
+  border-color: var(--edge-inset);
+  box-shadow: var(--neu-inset-sm);
+  transform: translateY(1px) scale(0.98);
+}
+
+/* --------------------------------------------------------------------- Main */
+.main-wrapper {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.topbar {
+  background: var(--bg);
+  padding: 16px 22px 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.topbar-left, .topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+}
+
+.topbar .mobile-menu-btn {
+  display: none;
+}
+
+.main-content {
+  padding: 14px 22px 44px;
+  max-width: 1320px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+/* -------------------------------------------------------------- Cards & Grid */
+/* Kartu tanpa garis: bayangan gandanya saja yang memisahkannya dari latar
+   yang sama persis, itulah neumorphism-nya. */
+.card {
+  background: var(--bg);
+  border-radius: var(--radius);
+  box-shadow: var(--neu-raised);
+  padding: 20px;
+  margin-bottom: 24px;
+}
+
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+/* Kolom cari/filter di kepala kartu tidak boleh sempit sampai teksnya
+   terpotong (catatan perbaikan dari gambar Stitch). */
+.card-header input[type="text"],
+.card-header input[type="search"],
+.card-header select {
+  flex: 1 1 260px;
+  min-width: 220px;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+/* Dipakai biometri USG; di CSS lama kelas ini belum ada definisinya. */
+.grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.stat-card {
+  background: var(--bg);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  box-shadow: var(--neu-raised);
+}
+
+.stat-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  margin-top: 4px;
+  color: var(--text);
+}
+.stat-sub {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.stat-sub.is-alert {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+/* Beranda dibuka untuk satu keputusan: siapa yang sedang menunggu dan
+   perlu dipanggil berikutnya. Antrean karena itu jadi kartu yang lebih
+   lebar, cekung, dan satu-satunya yang angkanya teal; tiga angka lain
+   (pendapatan hari ini, bulan ini, total pasien) tinggal sebagai catatan
+   pendamping. Empat kartu kembar membuat keempatnya terasa sama penting,
+   padahal hanya satu yang menuntut tindakan (anti-slop R-14). */
+.stat-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.stat-card.is-primary {
+  box-shadow: var(--neu-inset);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.stat-card.is-primary .stat-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--primary);
+  font-size: 13px;
+}
+.stat-card.is-primary .stat-value {
+  font-size: 36px;
+  line-height: 1.1;
+  color: var(--primary);
+}
+
+/* -------------------------------------------------------------------- Forms */
+.form-group {
+  margin-bottom: 12px;
+}
+
+.form-group label,
+.field-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  color: var(--text);
+}
+
+/* Semua kolom isian tertekan ke dalam permukaan. type=password ikut di sini
+   (di CSS lama PIN layar kunci belum kebagian gaya sama sekali). */
+input[type="text"],
+input[type="password"],
+input[type="number"],
+input[type="date"],
+input[type="time"],
+input[type="month"],
+input[type="tel"],
+input[type="search"],
+input[type="email"],
+select,
+textarea {
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  /* Cekung, jadi garis gelapnya hanya di kiri-atas tempat bayangan masuk;
+     kanan-bawahnya putih kena cahaya. Kolom tetap ketemu tepinya di layar
+     silau, tapi tidak lagi terbaca sebagai kotak bergaris. */
+  border: 1px solid;
+  border-color: var(--edge-inset);
+  border-radius: var(--radius-control);
+  font-size: 13.5px;
+  font-family: inherit;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--neu-inset);
+}
+
+/* Ruang cukup untuk panah bawaan supaya pilihan terpanjang tidak tertutup. */
+select {
+  padding-right: 40px;
+  text-overflow: ellipsis;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--placeholder);
+}
+
+/* Fokus kolom adalah satu-satunya tempat garis tegas mengelilingi memang
+   benar: kolom yang sedang diisi harus ketemu sekilas. Teal pejalnya
+   4,56:1, dan outline global :focus-visible tetap hidup untuk keyboard. */
+input:focus, select:focus, textarea:focus {
+  border-color: var(--primary);
+  box-shadow: var(--neu-inset), 0 0 0 1px var(--primary);
+}
+
+input:disabled, select:disabled, textarea:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+textarea {
+  resize: vertical;
+  min-height: 68px;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--primary);
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+input[type="file"] {
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--text-muted);
+  max-width: 100%;
+}
+input[type="file"]::file-selector-button {
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid;
+  border-color: var(--edge-raised);
+  border-radius: var(--radius-control);
+  min-height: 40px;
+  padding: 7px 12px;
+  margin-right: 10px;
+  box-shadow: var(--neu-raised-sm);
+  cursor: pointer;
+  transition: box-shadow var(--press-motion), color var(--press-motion);
+}
+/* Tombol pemilih berkas kini ikut tenggelam; dulu perubahannya seketika,
+   bahkan belum ada keadaan tekannya. Transform tidak dipasang di sini
+   karena pseudo-elemen ini tidak bisa diskalakan dengan andal. */
+input[type="file"]:active:not(:disabled)::file-selector-button {
+  border-color: var(--edge-inset);
+  box-shadow: var(--neu-inset-sm);
+  color: var(--primary);
+}
+
+.checkbox-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.checkbox-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid;
+  border-color: var(--edge-raised);
+  border-radius: var(--radius-control);
+  box-shadow: var(--neu-raised-sm);
+  cursor: pointer;
+  font-size: 13px;
+  transition: box-shadow var(--press-motion), border-color var(--press-motion);
+}
+
+/* Yang sudah dicentang tampak tertekan, sama seperti tombol yang aktif. */
+.checkbox-item:has(input:checked) {
+  /* Tepinya ikut berbalik arah, bukan bayangannya saja. */
+  border-color: var(--edge-inset);
+  box-shadow: var(--neu-inset-sm);
+}
+
+.checkbox-item input {
+  margin-top: 2px;
+}
+
+/* ------------------------------------------------------------------ Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 9px 16px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: var(--neu-raised-sm);
+  transition: box-shadow var(--press-motion), background var(--press-motion),
+    color var(--press-motion), border-color var(--press-motion),
+    transform var(--press-motion);
+}
+
+/* Inti animasi tekannya: bayangan cekung yang sudah ada kini ditemani gerak
+   kecil — tombol turun 1px dan mengecil ke 0,98, lalu kembali timbul saat
+   dilepas. Keadaan tertekan selalu punya penanda statisnya sendiri
+   (bayangan cekung, plus warna pada menu/slot), jadi gerak tidak pernah
+   jadi satu-satunya saluran umpan balik. */
+.btn:active:not(:disabled) {
+  box-shadow: var(--neu-inset-sm);
+  transform: translateY(1px) scale(0.98);
+}
+
+/* Tombol nonaktif tidak ikut bergerak dan kini memang tampak nonaktif
+   (sebelumnya tidak ada gaya disabled sama sekali untuk .btn). */
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-sm {
+  min-height: 40px;
+  padding: 7px 13px;
+  font-size: 12.5px;
+  border-radius: var(--radius-control);
+}
+
+/* Tombol utama satu-satunya permukaan berwarna penuh: teal gelap supaya
+   teks putihnya tetap kontras tinggi. */
+.btn-primary {
+  background: var(--primary);
+  color: #fff;
+}
+.btn-primary:hover {
+  background: var(--primary-hover);
+}
+.btn-primary:active:not(:disabled) {
+  box-shadow: var(--neu-pressed-color);
+}
+
+.btn-secondary {
+  background: var(--bg);
+  color: var(--text);
+  /* Tombol sewarna latar: garis gelapnya hanya di kanan-bawah, menyatu
+     dengan bayangan yang memang jatuh ke sana. Tombol berwarna tidak
+     perlu garis sama sekali, warnanya sendiri sudah jadi batas. */
+  border-color: var(--edge-raised);
+}
+.btn-secondary:active:not(:disabled) {
+  border-color: var(--edge-inset);
+}
+.btn-secondary:hover {
+  color: var(--primary);
+  box-shadow: var(--neu-raised-md);
+}
+
+.btn-success {
+  background: var(--success-strong);
+  color: #fff;
+}
+
+.btn-warning {
+  background: var(--warning);
+  color: #fff;
+}
+
+.btn-danger {
+  background: var(--danger-btn);
+  color: #fff;
+}
+
+.btn-wa {
+  background: var(--wa);
+  color: #fff;
+}
+
+.btn-success:active:not(:disabled), .btn-warning:active:not(:disabled),
+.btn-danger:active:not(:disabled), .btn-wa:active:not(:disabled) {
+  box-shadow: var(--neu-pressed-color);
+}
+
+.btn-icon {
+  background: var(--bg);
+  border: 1px solid;
+  border-color: var(--edge-raised);
+  border-radius: var(--radius-control);
+  font-size: 14px;
+  font-family: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--text);
+  box-shadow: var(--neu-raised-sm);
+  /* Dulu tombol ikon berubah seketika tanpa transisi, jadi hamburger dan
+     tombol tutup terasa paling kaku di seluruh aplikasi. */
+  transition: box-shadow var(--press-motion), color var(--press-motion),
+    border-color var(--press-motion), transform var(--press-motion);
+}
+.btn-icon:active:not(:disabled) {
+  border-color: var(--edge-inset);
+  box-shadow: var(--neu-inset-sm);
+  color: var(--primary);
+  transform: translateY(1px) scale(0.98);
+}
+
+/* ------------------------------------------------------------ Badges & Alerts */
+/* Label status mempertahankan warna lembutnya masing-masing. */
+.badge {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  /* Tanpa garis: latar warnanya dan teksnya yang membedakannya, garis
+     sewarna teks hanya membuat pil kecil terbaca keras. */
+  border: 1px solid transparent;
+}
+
+.badge-info { background: var(--info-bg); color: var(--info); }
+.badge-success { background: var(--success-bg); color: var(--success); }
+.badge-warning { background: var(--warning-bg); color: var(--warning); }
+.badge-danger { background: var(--danger-bg); color: var(--danger); }
+.badge-muted { background: var(--bg); color: var(--text-muted); }
+
+/* Pil di topbar (tanggal, SIPB, peran) timbul dari permukaan. */
+.topbar .badge {
+  padding: 6px 14px;
+  background: var(--bg);
+  box-shadow: var(--neu-raised-sm);
+}
+.topbar .badge-success { color: var(--primary); }
+.topbar .badge-warning { color: var(--warning); }
+.topbar .badge-info { color: var(--text); }
+
+.alert {
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  margin-bottom: 14px;
+  font-size: 13.5px;
+  box-shadow: var(--neu-raised-sm);
+}
+.alert-info { background: var(--info-bg); color: var(--info); }
+.alert-success { background: var(--success-bg); color: var(--success-strong); }
+.alert-warning { background: var(--warning-bg); color: var(--warning-strong); }
+.alert-danger { background: var(--danger-bg); color: var(--danger-strong); }
+
+/* ------------------------------------------------------------------- Tables */
+.table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+  min-width: 0;
+  /* Napas kecil supaya bayangan tombol aksi di tepi tidak terpotong. */
+  padding: 4px 4px 6px;
+  margin: -4px -4px -6px;
+}
+
+table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13.5px;
+}
+
+th, td {
+  text-align: left;
+  padding: 10px 12px;
+  vertical-align: top;
+}
+
+td {
+  border-bottom: 1px solid var(--divider);
+}
+
+tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Kepala tabel = satu bilah yang tertekan ke dalam, seperti acuan. Bayangan
+   dipecah per sel supaya bilahnya menyambung tanpa sekat di antar-kolom. */
+th {
+  background: var(--bg);
+  font-weight: 700;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  padding: 11px 12px;
+  /* Bilah cekung murni. Garis baris di bawahnya tetap ada, tapi itu
+     pemisah isi tabel, bukan bingkai komponen. */
+  box-shadow:
+    inset 0 4px 6px -2px var(--neu-dark),
+    inset 0 -4px 6px -2px var(--neu-light);
+}
+
+thead th:first-child {
+  border-radius: var(--radius-control) 0 0 var(--radius-control);
+  box-shadow:
+    inset 4px 4px 7px -2px var(--neu-dark),
+    inset 0 -4px 6px -2px var(--neu-light);
+}
+
+thead th:last-child {
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
+  box-shadow:
+    inset 0 4px 6px -2px var(--neu-dark),
+    inset -4px -4px 7px -2px var(--neu-light);
+}
+
+thead th:only-child {
+  border-radius: var(--radius-control);
+  box-shadow: var(--neu-inset);
+}
+
+/* Sel aksi (Panggil, Periksa, Tagih Kasir, WA, dst.) harus tampil utuh:
+   tombolnya membungkus ke baris berikut, bukan terpotong di tepi kartu. */
+td.flex {
+  align-content: flex-start;
+}
+
+/* ------------------------------------------------------------------ Helpers */
+.flex { display: flex; }
+.flex-wrap { flex-wrap: wrap; }
+.gap-8 { gap: 8px; }
+.gap-12 { gap: 12px; }
+.items-center { align-items: center; }
+.justify-between { justify-content: space-between; }
+.mt-8 { margin-top: 8px; }
+.mt-12 { margin-top: 12px; }
+.mt-16 { margin-top: 16px; }
+.mb-8 { margin-bottom: 8px; }
+.mb-12 { margin-bottom: 12px; }
+.text-muted { color: var(--text-muted); font-size: 12.5px; }
+.text-right { text-align: right; }
+.hidden { display: none !important; }
+
+/* ------------------------------------------------------- Patient banner */
+.patient-banner {
+  background: var(--bg);
+  border-radius: var(--radius);
+  box-shadow: var(--neu-raised);
+  padding: 16px 20px;
+  margin-bottom: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.allergy-pill {
+  background: var(--danger-bg);
+  color: var(--danger-strong);
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* Data Induk (Master Data) di Pengaturan */
+#data-induk h3 {
+  font-size: 14.5px;
+  color: var(--primary);
+  padding-bottom: 6px;
+}
+#data-induk .table-wrap {
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+/* ---------------------------------------------------------- Search dropdown */
+.autocomplete-wrap {
+  position: relative;
+}
+
+.autocomplete-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  background: var(--bg);
+  border-radius: var(--radius);
+  /* Melayang di atas isi, jadi bayangannya lebih dalam daripada kartu
+     biasa; itulah yang memisahkannya, bukan garis. */
+  box-shadow: -6px -6px 14px rgba(255, 255, 255, 0.7), 8px 10px 22px rgba(51, 71, 92, 0.3);
+  max-height: 220px;
+  overflow-y: auto;
+  z-index: 50;
+  padding: 6px;
+}
+
+.autocomplete-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  cursor: pointer;
+  border-radius: 10px;
+  font-size: 13px;
+  transition: box-shadow var(--press-motion), color var(--press-motion);
+}
+
+.autocomplete-item:hover {
+  box-shadow: var(--neu-inset-sm);
+  color: var(--primary);
+}
+
+/* Baris pilihan yang ditekan tenggelam lebih dalam daripada sekadar hover.
+   Tanpa transform: barisnya selebar daftar dan langsung menutup daftarnya,
+   jadi skala hanya akan terasa seperti kedipan. */
+.autocomplete-item:active {
+  box-shadow: var(--neu-inset);
+  color: var(--primary);
+}
+
+/* --------------------------------------------- Box pencarian pasien (combobox) */
+/* Kolomnya cekung seperti kolom isian lain; panel hasilnya melayang dengan
+   bayangan lebih dalam, sama seperti daftar obat, bukan garis tegas yang
+   pemilik minta dilepas. Lebar panel tidak terikat lebar kolomnya, karena
+   kolom di grid-4 Kasir dan Laporan terlalu sempit untuk nama plus
+   keterangan pembedanya, tetapi ia juga tidak pernah melewati tepi layar. */
+.patient-search {
+  position: relative;
+}
+.patient-search-icon {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+.patient-search-icon .tpmb-icon {
+  width: 18px;
+  height: 18px;
+}
+.patient-search input[type="text"] {
+  padding-left: 40px;
+  padding-right: 76px;
+  text-overflow: ellipsis;
+}
+/* Pasien yang sudah terpilih terbaca sebagai pilihan, bukan teks yang
+   sedang diketik: hurufnya tebal dan kaca pembesarnya ikut teal. */
+.patient-search.has-selection input[type="text"] {
+  font-weight: 700;
+}
+.patient-search.has-selection .patient-search-icon {
+  color: var(--primary);
+}
+.patient-search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  min-height: 36px;
+  min-width: 60px;
+  padding: 6px 12px;
+  border: 1px solid;
+  border-color: var(--edge-raised);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--primary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  box-shadow: var(--neu-raised-sm);
+  cursor: pointer;
+  transition: box-shadow var(--press-motion), color var(--press-motion);
+}
+.patient-search-clear:active {
+  border-color: var(--edge-inset);
+  box-shadow: var(--neu-inset-sm);
+}
+.patient-search-hint {
+  margin: 6px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+.patient-search-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 50;
+  width: max(100%, min(400px, calc(100dvw - 48px)));
+  background: var(--bg);
+  border-radius: var(--radius);
+  box-shadow: -6px -6px 14px rgba(255, 255, 255, 0.7), 8px 12px 26px rgba(51, 71, 92, 0.32);
+  padding: 8px;
+}
+.patient-search-panel.is-up {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.patient-search-list {
+  max-height: min(330px, 52dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--neu-dark) transparent;
+}
+.patient-search-note {
+  margin: 0;
+  padding: 8px 10px 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.patient-search-more {
+  margin: 0;
+  padding: 10px 10px 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+/* Satu hasil satu baris sentuh yang lapang: nama dan No. RM di atas,
+   keterangan pembeda di bawahnya. Penanda aktifnya cekung plus teal,
+   karena bayangan saja terlalu lembut untuk keyboard. */
+.patient-search-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 52px;
+  justify-content: center;
+  padding: 9px 12px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  transition: box-shadow var(--press-motion), color var(--press-motion);
+}
+.patient-search-option.is-active {
+  box-shadow: var(--neu-inset-sm);
+  color: var(--primary);
+}
+.patient-search-option[aria-selected="true"] .patient-search-rm {
+  background: var(--primary);
+  color: #ffffff;
+}
+.patient-search-option-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.patient-search-option-head strong {
+  font-size: 14px;
+  min-width: 0;
+}
+.patient-search-rm {
+  flex-shrink: 0;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--primary-light);
+  color: var(--primary-hover);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.patient-search-option-meta {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+/* ------------------------------------------------------------ Modal & Toast */
+/* Modal global kini <dialog> asli yang dibuka showModal(), setara dialog
+   konfirmasi di bawah. Dulu ia div bertumpuk z-index: keyboard bisa
+   berjalan keluar ke halaman belakang, Escape tidak menutup apa pun, dan
+   pembaca layar tidak pernah diberi tahu ada dialog. Peramban sekarang
+   yang mengurus peran dialog, halaman inert, perangkap fokus, Escape,
+   dan pengembalian fokus ke tombol pemicu (Modern Web Guidance @1.0.2,
+   dialog). `display` sengaja tidak dipasang tanpa [open], karena itu
+   akan menimpa keadaan tertutupnya. */
+.modal-box {
+  border: none;
+  padding: 0;
+  margin: auto;
+  background: var(--bg);
+  color: var(--text);
+  border-radius: var(--radius-dialog);
+  width: min(720px, calc(100dvw - 32px));
+  max-width: calc(100dvw - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  box-shadow: -6px -6px 14px rgba(255, 255, 255, 0.55), 8px 10px 24px rgba(51, 71, 92, 0.38);
+  font-family: inherit;
+  font-size: 14px;
+}
+.modal-box:modal {
+  overscroll-behavior: contain;
+}
+.modal-box::backdrop {
+  background: var(--scrim);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.modal-box[open] {
+  animation: confirm-in 180ms ease-out;
+}
+.modal-box[open]::backdrop {
+  animation: confirm-scrim-in 180ms ease-out;
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 20px 6px;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.modal-body {
+  padding: 14px 20px 20px;
+}
+
+/* Wadah toast adalah popover manual: ia harus hidup di lapisan atas yang
+   sama dengan <dialog>, kalau tidak pesan validasi dari dalam modal
+   tenggelam di belakang scrim. Gaya bawaan popover (tengah layar, garis,
+   latar) dinetralkan di sini. */
+/* Toast muncul di ATAS tengah (perintah pemilik 20 Des 2026 malam): penanda
+   sukses/gagal harus langsung terlihat, bukan di bawah layar. Jarak atas
+   menghormati safe-area HP berponi; lebar dibatasi 92vw di HP. */
+.toast-container {
+  position: fixed;
+  inset: calc(env(safe-area-inset-top, 0px) + 16px) auto auto 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  overflow: visible;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: min(460px, 92vw);
+}
+.toast-container:empty {
+  display: none;
+}
+
+/* ------------------------------------------------- Dialog konfirmasi */
+/* Pengganti confirm() bawaan peramban : kartu
+   neumorphism yang sama seperti modal lain, di atas scrim ::backdrop.
+   Elemennya <dialog> + showModal(), jadi peramban sendiri yang mengurus
+   lapisan atas, halaman inert, Escape, dan pengembalian fokus.
+   `display` sengaja tidak dipasang tanpa [open] — itu akan menimpa keadaan
+   tertutupnya (Modern Web Guidance, dialog). */
+.confirm-dialog {
+  border: none;
+  padding: 0;
+  margin: auto;
+  background: var(--bg);
+  color: var(--text);
+  border-radius: var(--radius-dialog);
+  width: min(420px, calc(100dvw - 32px));
+  max-width: calc(100dvw - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  box-shadow: -6px -6px 14px rgba(255, 255, 255, 0.55), 8px 10px 24px rgba(51, 71, 92, 0.38);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+/* Kedua aturan ini wajib berpasangan: tanpa mereka, scroll di atas scrim
+   atau di dalam dialog ikut menggulung halaman di belakangnya. */
+.confirm-dialog:modal {
+  overscroll-behavior: contain;
+}
+.confirm-dialog::backdrop {
+  background: var(--scrim);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Muncul lembut dari sedikit di bawah. Ini momen jarang dan penting, jadi
+   geraknya boleh terasa — tapi tetap pendek, dan tombolnya tidak berpindah
+   tempat sesudah dialog mendarat. */
+.confirm-dialog[open] {
+  animation: confirm-in 180ms ease-out;
+}
+.confirm-dialog[open]::backdrop {
+  animation: confirm-scrim-in 180ms ease-out;
+}
+@keyframes confirm-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+}
+@keyframes confirm-scrim-in {
+  from { opacity: 0; }
+}
+
+.confirm-inner {
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+/* Medali peringatan tertekan ke dalam permukaan, seperti kolom isian. */
+.confirm-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary);
+  background: var(--bg);
+  box-shadow: var(--neu-inset);
+}
+.confirm-icon .tpmb-icon {
+  width: 28px;
+  height: 28px;
+}
+.confirm-icon.is-danger {
+  background: var(--danger-bg);
+  color: var(--danger-strong);
+}
+
+.confirm-title {
+  margin: 2px 0 0;
+  font-size: 17px;
+  font-weight: 700;
+  text-wrap: balance;
+}
+
+.confirm-message {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* Batal di kiri, aksi merusak di kanan — dan Batal yang menerima fokus awal,
+   jadi Enter yang tertekan buru-buru tidak pernah menghapus apa pun.
+   Kedua tombol selebar sama supaya yang aman tidak jadi pilihan yang lebih
+   sulit diketuk. */
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+  margin-top: 10px;
+}
+/* Alasan tertulis di dialog konfirmasi (MEC 3, arsip pasien). */
+.confirm-reason {
+  width: 100%;
+  text-align: left;
+  margin-top: 4px;
+}
+.confirm-reason textarea {
+  width: 100%;
+  resize: vertical;
+}
+.confirm-reason-error {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.confirm-actions .btn {
+  flex: 1 1 140px;
+  min-height: 48px;
+  white-space: normal;
+}
+
+/* Sedikit lebih besar dari sebelumnya (font 13,5 -> 15,5px, padding naik)
+   supaya hasil aksi terbaca sekilas; masuk meluncur halus dari atas. */
+.toast {
+  background: var(--toast-bg);
+  color: var(--toast-text);
+  padding: 16px 16px 16px 20px;
+  border: 1px solid var(--toast-bg);
+  border-radius: var(--radius);
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  box-shadow: 0 14px 32px rgba(51, 71, 92, 0.4);
+  animation: toast-in 220ms ease-out;
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(-12px); }
+}
+.toast-success { background: var(--success-strong); border-color: var(--success-strong); }
+.toast-danger { background: var(--danger-btn); border-color: var(--danger-btn); }
+.toast-text {
+  flex: 1;
+  min-width: 0;
+  padding-top: 3px;
+  overflow-wrap: anywhere;
+}
+/* Warna saja tidak pernah jadi penanda: ikonnya ikut membedakan berhasil
+   (centang) dari gagal (silang) dan info, teksnya menyebut kejadiannya. */
+.toast .tpmb-icon {
+  margin-top: 2px;
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.toast-close {
+  background: transparent;
+  border: none;
+  color: inherit;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -8px -10px -8px 0;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-control);
+}
+.toast-close .tpmb-icon {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+
+/* ==========================================================================
+   Kertas: surat, etiket, struk. Ini pratinjau dokumen cetak, jadi tetap
+   putih polos — neumorphism tidak masuk ke kertas.
+   ========================================================================== */
+.letter-sheet {
+  background: #fff;
+  border: 1px solid #ccc;
+  padding: 28px 34px;
+  max-width: 800px;
+  margin: 0 auto;
+  color: #111;
+  font-family: "Times New Roman", Times, serif;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.letter-kop {
+  border-bottom: 3px double #111;
+  padding-bottom: 10px;
+  margin-bottom: 18px;
+  text-align: center;
+}
+
+.letter-kop h2 {
+  margin: 0;
+  font-size: 19px;
+  text-transform: uppercase;
+}
+
+.letter-kop p {
+  margin: 2px 0;
+  font-size: 12.5px;
+}
+
+.letter-title {
+  text-align: center;
+  font-weight: bold;
+  text-decoration: underline;
+  font-size: 15.5px;
+  margin: 12px 0 4px;
+  text-transform: uppercase;
+}
+
+.letter-num {
+  text-align: center;
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+
+.letter-table td {
+  border: none;
+  padding: 3px 6px;
+}
+
+.letter-sign {
+  margin-top: 32px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.letter-sign-box {
+  text-align: center;
+  min-width: 220px;
+}
+
+.print-only {
+  display: none;
+}
+
+.subtab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.letter-kop.has-logo {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  text-align: left;
+}
+
+.kop-logo {
+  max-height: 68px;
+  max-width: 90px;
+  object-fit: contain;
+}
+
+.letter-kop-text {
+  flex: 1;
+}
+
+.sign-visual-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 6px 0;
+}
+
+.sign-ttd-img {
+  max-height: 62px;
+  max-width: 160px;
+  object-fit: contain;
+  position: relative;
+  z-index: 2;
+}
+
+.sign-stamp-img {
+  max-height: 64px;
+  max-width: 80px;
+  object-fit: contain;
+  opacity: 0.78;
+  margin-right: -18px;
+  z-index: 1;
+}
+
+/* Etiket Obat */
+.etiket-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.etiket-card {
+  border: 1.5px solid #111;
+  padding: 10px 12px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.4;
+  background: #fff;
+  color: #111;
+  page-break-inside: avoid;
+}
+
+.etiket-head {
+  text-align: center;
+  border-bottom: 1px solid #111;
+  padding-bottom: 4px;
+  margin-bottom: 6px;
+  font-size: 11px;
+}
+
+.etiket-drug {
+  margin: 6px 0 4px;
+  font-size: 13px;
+}
+
+.etiket-dose {
+  border-top: 1px dashed #666;
+  padding-top: 4px;
+  font-size: 12px;
+}
+
+/* Struk Termal 58mm / 80mm */
+.receipt-thermal {
+  font-family: monospace;
+  background: #fff;
+  padding: 12px;
+  border: 1px dashed #999;
+  color: #000;
+}
+
+.receipt-thermal.w-58 {
+  width: 58mm;
+  max-width: 58mm;
+  font-size: 11px;
+}
+
+.receipt-thermal.w-80 {
+  width: 80mm;
+  max-width: 80mm;
+  font-size: 12px;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  body {
+    background: #fff;
+  }
+  /* Cetak bersih: tak ada bayangan neumorphism yang ikut ke kertas. */
+  * {
+    box-shadow: none !important;
+  }
+  .letter-sheet {
+    border: none;
+    padding: 0;
+    margin: 0;
+    max-width: 100%;
+  }
+  .receipt-thermal {
+    border: none;
+    padding: 0;
+    margin: 0;
+  }
+}
+
+/* ==========================================================================
+   Tahap 4: Layar kunci, Booking publik (#booking), Display ruang tunggu
+   (#display) — gaya sama, tanpa gradien dan tanpa panel gelap lagi.
+   ========================================================================== */
+.lock-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--bg);
+}
+.lock-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--bg);
+  border-radius: var(--radius-dialog);
+  padding: 28px;
+  box-shadow: var(--neu-raised);
+}
+.lock-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.lock-brand h2 {
+  margin: 0;
+  font-size: 18px;
+}
+/* Lupa PIN: tautan teks sederhana, bukan tombol berbayangan, supaya
+   tombol Buka Kunci tetap satu-satunya yang menonjol. Target sentuh
+   tetap wajar lewat padding vertikal. */
+.lock-text-link {
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: var(--primary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  padding: 12px 16px;
+  min-height: 44px;
+}
+.lock-links {
+  margin-top: 20px;
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.public-wrap {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--bg);
+  padding: 28px 16px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+.public-card {
+  width: 100%;
+  max-width: 780px;
+  background: var(--bg);
+  border-radius: var(--radius-dialog);
+  padding: 26px;
+  box-shadow: var(--neu-raised);
+}
+
+/* Skeleton halaman publik: siluet kartu booking/display itu sendiri,
+   bukan teks muat di atas halaman dan bukan siluet menu aplikasi.
+   Denyutnya memakai skeleton-breathe yang sudah mati untuk
+   kurangi-gerakan lewat .skeleton-block. */
+.public-skeleton { display: flex; flex-direction: column; gap: 14px; }
+.public-skeleton-head { display: flex; flex-direction: column; gap: 10px; padding-bottom: 6px; }
+.public-skeleton-badge { width: 180px; max-width: 60%; height: 22px; border-radius: 999px; }
+.public-skeleton-title { width: min(340px, 80%); height: 32px; }
+.public-skeleton-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.public-skeleton-field { display: flex; flex-direction: column; gap: 8px; }
+.public-skeleton-label { width: 55%; height: 14px; }
+.public-skeleton-input { height: 48px; }
+.public-skeleton-textarea { height: 96px; }
+.public-skeleton-button { height: 52px; border-radius: var(--radius); }
+.public-skeleton-display { display: grid; grid-template-columns: 1.3fr 1fr; gap: 24px; flex: 1; }
+.public-skeleton-now { min-height: 320px; border-radius: var(--radius-dialog); box-shadow: var(--neu-raised); padding: 36px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; }
+.public-skeleton-number { width: min(240px, 70%); height: 110px; }
+.public-skeleton-rows { display: flex; flex-direction: column; gap: 14px; }
+.public-skeleton-row { height: 76px; border-radius: var(--radius); box-shadow: var(--neu-raised-sm); }
+.lock-skeleton { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+@media (max-width: 640px) {
+  .public-skeleton-fields { grid-template-columns: minmax(0, 1fr); }
+  .public-skeleton-display { grid-template-columns: minmax(0, 1fr); }
+  .public-skeleton-now { min-height: 240px; }
+}
+
+/* Perpindahan booking <-> layar kunci: kartu tujuan masuk halus singkat,
+   bukan muncul menyentak. Dimatikan untuk kurangi-gerakan di blok
+   prefers-reduced-motion. */
+@keyframes route-card-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+.auth-screen .lock-card,
+.public-wrap .public-card {
+  animation: route-card-in 180ms ease-out;
+}
+.public-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+}
+.slot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(115px, 1fr));
+  gap: 12px;
+}
+.slot-btn {
+  border: 1px solid;
+  border-color: var(--edge-raised);
+  min-height: 52px;
+  background: var(--bg);
+  color: var(--text);
+  border-radius: var(--radius);
+  padding: 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 13px;
+  font-family: inherit;
+  font-weight: 600;
+  box-shadow: var(--neu-raised-sm);
+  transition: box-shadow var(--press-motion), color var(--press-motion),
+    border-color var(--press-motion), transform var(--press-motion);
+}
+.slot-btn span {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--success);
+}
+.slot-btn.slot-active {
+  color: var(--primary);
+  border-color: var(--primary);
+  font-weight: 700;
+  box-shadow: var(--neu-inset-sm), 0 0 0 2px var(--primary);
+}
+.slot-btn.slot-taken {
+  color: var(--text-muted);
+  cursor: not-allowed;
+  border-color: var(--edge-inset);
+  box-shadow: var(--neu-inset-sm);
+  opacity: 0.8;
+}
+.slot-btn.slot-taken span {
+  color: var(--danger);
+}
+/* Slot jam yang ditekan tenggelam ke keadaan terpilihnya. Slot yang sudah
+   terisi berstatus disabled di modul sumber, jadi ia tidak pernah bergerak. */
+.slot-btn:active:not(:disabled) {
+  color: var(--primary);
+  border-color: var(--edge-inset);
+  box-shadow: var(--neu-inset-sm);
+  transform: translateY(1px) scale(0.98);
+}
+.slot-btn.slot-active:active:not(:disabled) {
+  border-color: var(--primary);
+  box-shadow: var(--neu-inset-sm), 0 0 0 2px var(--primary);
+}
+
+/* Layar ruang tunggu: nomor besar teal gelap di atas kartu timbul, tetap
+   terbaca dari jauh meski latarnya kini terang. */
+.display-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  padding: 24px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.display-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+.display-header h1 {
+  margin: 0;
+  font-size: 24px;
+}
+.display-header p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.display-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 24px;
+}
+.display-now {
+  background: var(--bg);
+  border-radius: var(--radius-dialog);
+  padding: 36px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  box-shadow: var(--neu-raised);
+}
+.display-label {
+  font-size: 16px;
+  letter-spacing: 2px;
+  font-weight: 700;
+  color: var(--primary);
+}
+.display-number {
+  font-size: 104px;
+  font-weight: 800;
+  line-height: 1.05;
+  margin: 12px 0;
+  color: var(--primary);
+}
+.display-patient {
+  font-size: 32px;
+  font-weight: 700;
+  color: var(--text);
+}
+.display-room {
+  font-size: 20px;
+  color: var(--text-muted);
+  margin-top: 6px;
+}
+.display-time {
+  font-size: 14px;
+  color: var(--text-muted);
+  margin-top: 12px;
+}
+.display-side {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.display-panel {
+  background: var(--bg);
+  border-radius: var(--radius-dialog);
+  padding: 20px;
+  box-shadow: var(--neu-raised);
+}
+.display-panel h3 {
+  margin: 0 0 14px;
+  font-size: 16px;
+  color: var(--text);
+}
+.display-empty {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.display-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.display-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--bg);
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  box-shadow: var(--neu-inset-sm);
+}
+.display-list li small {
+  display: block;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.disp-num-pill {
+  background: var(--primary);
+  color: #fff;
+  font-weight: 700;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 14px;
+  box-shadow: var(--neu-raised-sm);
+}
+/* Panel QR pendaftaran: mengisi ruang kanan bawah layar TV secara
+   proporsional, QR putih polos supaya mudah dipindai kamera HP. */
+.display-qr-panel {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex: 1;
+}
+.display-qr {
+  flex: none;
+  line-height: 0;
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: var(--neu-inset-sm);
+}
+.display-qr svg { width: 180px; height: 180px; display: block; }
+@media (max-width: 900px) {
+  .display-qr-panel { flex-direction: column; text-align: center; }
+}
+.disp-num-pill.muted {
+  background: var(--bg);
+  color: var(--text-muted);
+}
+@media (max-width: 900px) {
+  .display-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .display-number {
+    font-size: 72px;
+  }
+  .display-screen {
+    padding: 18px 14px;
+  }
+}
+
+/* ==========================================================================
+   Keadaan simpan dan muat (20 Des 2026, anti-slop R-27)
+   --------------------------------------------------------------------------
+   Dulu aplikasi ini hanya mengenal keadaan ideal: memuat berupa teks di
+   layar polos, dan kegagalan server tidak terlihat sama sekali. Empat
+   keadaan di bawah ini menutupnya, dan tidak satu pun bergantung pada
+   warna saja. Teksnya yang menyebut kejadiannya.
+   ========================================================================== */
+
+/* Indikator topbar. Titiknya menandai keadaan sungguhan, jadi ia tidak
+   berdenyut tanpa akhir; yang bergerak hanya keadaan Menyimpan, dan itu
+   pun berhenti begitu server menjawab. */
+.save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  /* Keadaan normal cekung tanpa garis. Garis berwarna hanya muncul saat
+     gagal simpan atau tidak terhubung, karena di situlah ia memang harus
+     menarik mata; garis transparan ini menjaga ukurannya tidak melompat. */
+  border: 1px solid transparent;
+  background: var(--bg);
+  box-shadow: var(--neu-inset-sm);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.save-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  flex-shrink: 0;
+}
+.save-status.is-saved { color: var(--success); }
+.save-status.is-saving { color: var(--info); }
+.save-status.is-saving .save-dot {
+  background: var(--info);
+  animation: save-pulse 1s ease-in-out infinite;
+}
+.save-status.is-failed {
+  color: var(--danger-strong);
+  background: var(--danger-bg);
+  border-color: var(--danger);
+  box-shadow: none;
+}
+.save-status.is-failed .save-dot { background: var(--danger); }
+.save-status.is-offline {
+  color: var(--warning-strong);
+  background: var(--warning-bg);
+  border-color: var(--warning);
+  box-shadow: none;
+}
+.save-status.is-offline .save-dot { background: var(--warning); }
+@keyframes save-pulse {
+  50% { opacity: 0.25; }
+}
+
+/* Spanduk gagal simpan: menempel di bawah, di atas semua layar, dan
+   tinggal sampai simpannya berhasil. Ruang bawahnya mengikuti safe area
+   supaya tombolnya tidak tenggelam di bawah bilah HP. */
+.save-error-banner {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  /* Jarak bawahnya dari utilitas bottom-safe-offset di App.tsx. */
+  z-index: 210;
+  width: min(640px, calc(100dvw - 24px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--danger-bg);
+  color: var(--danger-strong);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 28px rgba(51, 71, 92, 0.35);
+}
+.save-error-banner p {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.save-error-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.save-error-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.save-error-close {
+  background: transparent;
+  border-color: var(--danger);
+  color: var(--danger-strong);
+  box-shadow: none;
+}
+
+/* Rangka muat: bentuk Beranda yang sebenarnya, jadi isi yang datang tidak
+   melompat. Bloknya cekung seperti kolom isian, bukan bilah abu mengkilap
+   bawaan template, dan denyutnya berhenti untuk kurangi-gerakan. */
+.skeleton-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: var(--bg);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.skeleton-shell {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.skeleton-sidebar {
+  width: 252px;
+  flex-shrink: 0;
+  padding: 18px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 5px 0 14px rgba(169, 184, 198, 0.55);
+}
+.skeleton-main {
+  flex: 1;
+  min-width: 0;
+  padding: 22px;
+  max-width: 1320px;
+  margin: 0 auto;
+  width: 100%;
+}
+.skeleton-block {
+  border-radius: var(--radius-control);
+  box-shadow: var(--neu-inset-sm);
+  animation: skeleton-breathe 1.6s ease-in-out infinite;
+}
+.skeleton-brand {
+  height: 44px;
+  margin: 0 4px 18px;
+}
+.skeleton-nav {
+  height: 42px;
+  border-radius: 999px;
+}
+.skeleton-title {
+  height: 30px;
+  width: min(300px, 70%);
+  margin-bottom: 22px;
+}
+.skeleton-stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+.skeleton-stat {
+  height: 92px;
+  border-radius: var(--radius);
+}
+.skeleton-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.skeleton-card {
+  border-radius: var(--radius);
+  box-shadow: var(--neu-raised);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.skeleton-line { height: 16px; }
+.skeleton-line-short { width: 45%; height: 20px; }
+.skeleton-line-mid { width: 70%; }
+.skeleton-caption {
+  margin: 0;
+  padding: 12px 20px 20px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+@keyframes skeleton-breathe {
+  50% { opacity: 0.55; }
+}
+
+/* Layar galat muat dan boot: menyebut yang gagal, menyebut bahwa data
+   tidak diubah, dan memberi satu tindakan berikutnya. */
+.boot-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.boot-card {
+  width: min(440px, 100%);
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--neu-raised);
+  padding: 28px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.boot-card h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.boot-card p {
+  margin: 0 0 8px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.boot-icon {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--warning-strong);
+  background: var(--warning-bg);
+  box-shadow: var(--neu-inset);
+}
+
+/* ------------------------------------------------- Pengganti style sebaris */
+/* Kelas-kelas ini menampung style yang dulu ditulis sebaris di modul
+   legacy, termasuk warna kerasnya. Kertas cetak sengaja tidak ikut:
+   surat, etiket, dan struk memang hitam di atas putih. */
+.u-full { width: 100%; }
+.u-block { display: block; }
+.u-strong { font-weight: 600; }
+.u-align-center { align-items: center; }
+.u-auto { width: auto; }
+.u-flex-1 { flex: 1; min-width: 0; }
+.u-actions-end { justify-content: flex-end; }
+.u-form-foot {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.u-check-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 600;
+  min-height: 44px;
+}
+.input-readonly {
+  background: var(--readonly-bg);
+}
+.preview-img {
+  max-height: 64px;
+  max-width: 100%;
+  border: 1px solid var(--divider);
+  padding: 4px;
+  border-radius: var(--radius-control);
+  background: var(--paper);
+}
+.qr-box {
+  display: inline-block;
+  padding: 12px;
+  background: var(--paper);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-control);
+}
+.receipt-wrap {
+  display: flex;
+  justify-content: center;
+  background: var(--readonly-bg);
+  padding: 12px;
+  border-radius: var(--radius-control);
+  box-shadow: var(--neu-inset-sm);
+}
+.scroll-box {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 10px;
+  border-radius: var(--radius-control);
+  box-shadow: var(--neu-inset-sm);
+}
+.chip-remove {
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-weight: 700;
+  color: inherit;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 2px 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+.chip-remove .tpmb-icon {
+  width: 14px;
+  height: 14px;
+}
+.patient-select-wrap {
+  flex: 1;
+  min-width: 260px;
+}
+.patient-select-label {
+  font-size: 12px;
+  font-weight: 700;
+  display: block;
+  margin-bottom: 4px;
+}
+.section-head {
+  margin: 22px 0 8px;
+}
+.text-center { text-align: center; }
+.mono-small {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+.plain-list { margin: 0; padding-left: 16px; }
+.plain-list-offset { margin: 6px 0 0 18px; }
+.input-narrow { width: 90px; }
+.input-qty { width: 76px; }
+.input-price { width: 118px; }
+.input-capped { max-width: 320px; }
+.table-scroll-short { max-height: 200px; overflow-y: auto; }
+.sub-head { font-size: 14px; }
+.public-title { margin: 6px 0 4px; font-size: 22px; }
+.display-patient.is-empty { color: var(--text-muted); }
+.kpsp-item {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  align-items: flex-start;
+}
+.display-number.is-empty {
+  font-size: 56px;
+  color: var(--text-muted);
+}
+
+/* ==========================================================================
+   Layar sempit — HP & tablet
+   --------------------------------------------------------------------------
+   Mekanisme drawer tetap yang lama persis: hamburger #btn-toggle-sidebar
+   men-toggle class "open" pada #sidebar (legacy/app.ts) dan memilih menu
+   menutupnya lagi. Di sini hanya presentasinya yang dirapikan, mengikuti
+   daftar periksa better-layout / better-accessibility / better-ui, dengan
+   pagar safe-ui-ux (EXISTING → PRESERVE).
+
+   Titik putusnya mengikuti isi, bukan nama perangkat:
+   - ≤900px  sidebar jadi drawer, grid lebar turun ke 2 kolom
+   - ≤640px  formulir 1 kolom, statistik tetap 2 kolom, topbar bertumpuk
+   - ≤380px  statistik pun 1 kolom supaya angka rupiah tidak terpotong
+   ========================================================================== */
+
+/* Scrim hanya hidup di layar sempit; di desktop sidebar tampil tetap. */
+.sidebar-scrim, .sidebar-close {
+  display: none;
+}
+
+img, video {
+  max-width: 100%;
+}
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+@media (max-width: 900px) {
+  :root {
+    /* Bayangan sedikit lebih ringan di HP supaya kartu yang berdekatan
+       tidak saling menelan, tapi tidak seringan dulu: tanpa garis,
+       bayangan inilah satu-satunya tepi kartu, dan HP justru layar yang
+       paling sering dipakai. */
+    --neu-raised: -5px -5px 11px var(--neu-light), 5px 5px 11px var(--neu-dark);
+    --neu-raised-md: -4px -4px 8px var(--neu-light), 4px 4px 8px var(--neu-dark);
+    --neu-raised-sm: -3px -3px 6px var(--neu-light), 3px 3px 6px var(--neu-dark);
+    --neu-inset: inset 3px 3px 7px var(--neu-dark), inset -3px -3px 7px var(--neu-light);
+    --neu-inset-sm: inset 2px 2px 5px var(--neu-dark), inset -2px -2px 5px var(--neu-light);
+    --radius: 14px;
+  }
+
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    /* Modern Web Guidance (navigation-drawer): min() membatasi lebar panel
+       tapi di HP menyisakan intipan konten halaman — intipan itulah petunjuk
+       bahwa mengetuk di luar akan menutupnya. */
+    width: min(288px, 85dvw, 100dvw - 24px);
+    /* svh, bukan dvh, supaya tinggi panel tidak melompat saat bilah alamat
+       peramban HP menyusut di tengah pemakaian. */
+    height: 100svh;
+    z-index: 60;
+    transform: translateX(-105%);
+    /* Tertutup berarti benar-benar tertutup: visibility mengeluarkan 20 menu
+       dari urutan Tab, bukan sekadar menggesernya keluar layar. */
+    visibility: hidden;
+    transition: transform 0.22s ease-out, visibility 0s linear 0.22s;
+  }
+  .sidebar.open {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform 0.22s ease-out;
+    box-shadow: 10px 0 28px rgba(51, 71, 92, 0.32);
+  }
+  .sidebar-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    border: none;
+    padding: 0;
+    background: var(--scrim);
+    cursor: pointer;
+  }
+  .topbar .mobile-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* Tombol Menu tidak ikut menyusut saat judul panjang. */
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  .topbar-left { min-width: 0; }
+  .page-title { min-width: 0; }
+  .sidebar-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .grid-3, .grid-4, .grid-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Target sentuh ±44px, dan input 16px supaya HP tidak zoom sendiri
+     begitu kolom diketuk. */
+  .nav-item {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    font-size: 14px;
+  }
+  .btn, .btn-sm {
+    min-height: 44px;
+  }
+  .btn-sm {
+    padding: 8px 14px;
+  }
+  .btn-icon {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  input[type="text"],
+  input[type="password"],
+  input[type="number"],
+  input[type="date"],
+  input[type="time"],
+  input[type="month"],
+  input[type="tel"],
+  input[type="search"],
+  input[type="email"],
+  select,
+  textarea {
+    font-size: 16px;
+    min-height: 48px;
+  }
+  .checkbox-item {
+    min-height: 44px;
+    align-items: center;
+  }
+  .patient-search-clear {
+    min-height: 44px;
+  }
+  .patient-search-option {
+    min-height: 56px;
+  }
+  .slot-btn {
+    min-height: 56px;
+  }
+
+  /* Tabel lebar scroll di dalam kartunya sendiri — halamannya tidak ikut
+     bergeser, dan kolom aksi tetap terjangkau di ujung scroll. Batang
+     scroll tipisnya sengaja terlihat sebagai petunjuk masih ada isi. */
+  .table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--neu-dark) transparent;
+  }
+  .table-wrap::-webkit-scrollbar {
+    height: 6px;
+  }
+  .table-wrap::-webkit-scrollbar-thumb {
+    background: var(--neu-dark);
+    border-radius: 9999px;
+  }
+  .table-wrap table {
+    min-width: 580px;
+  }
+  /* Kertas tidak ikut aturan tabel data. */
+  .letter-sheet table,
+  .receipt-thermal table {
+    min-width: 0;
+  }
+
+  .modal-box {
+    width: calc(100dvw - 20px);
+    max-width: calc(100dvw - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+  .toast-container {
+    inset: calc(env(safe-area-inset-top, 0px) + 12px) auto auto 50%;
+    width: min(460px, 92vw);
+  }
+  /* Rangka muat mengikuti bentuk layar yang sebenarnya: drawer tertutup,
+     jadi sidebar-nya pun tidak digambar. */
+  .skeleton-sidebar {
+    display: none;
+  }
+  .skeleton-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .skeleton-stat-primary {
+    grid-column: 1 / -1;
+  }
+  .skeleton-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stat-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stat-row .stat-card.is-primary {
+    grid-column: 1 / -1;
+  }
+  .letter-sheet {
+    padding: 18px 16px;
+  }
+  .etiket-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .receipt-thermal.w-58, .receipt-thermal.w-80 {
+    max-width: 100%;
+  }
+  .lock-card, .public-card {
+    padding: 22px 18px;
+  }
+  .confirm-inner {
+    padding: 20px 18px;
+  }
+}
+
+@media (max-width: 640px) {
+  .main-content {
+    padding: 8px 14px 44px;
+  }
+  /* Topbar HP dipadatkan (audit 20 Des 2026: dulu ia memakan sekitar
+     sepertiga layar). Baris pertama hanya Menu dan judul. Tanggal, SIPB,
+     dan peran turun jadi satu baris keterangan tanpa kapsul, karena
+     ketiganya dibaca, bukan diketuk; kapsul besar untuk teks yang tidak
+     bisa ditekan hanya membuang tinggi. Yang tetap berkapsul hanya
+     keadaan simpan, dan tombol keluar tetap 40px. */
+  .topbar {
+    padding: 8px 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    /* Pemisahnya bayangan lembut, bukan garis: topbar ini lengket, jadi ia
+       memang perlu terpisah dari isi yang lewat di bawahnya. */
+    box-shadow: 0 6px 12px -6px rgba(169, 184, 198, 0.9);
+  }
+  .page-title {
+    font-size: 17px;
+    line-height: 1.25;
+    min-width: 0;
+  }
+  .topbar-left {
+    flex-wrap: nowrap;
+    gap: 10px;
+  }
+  .topbar-right {
+    gap: 4px 10px;
+    row-gap: 6px;
+  }
+  .topbar .badge {
+    padding: 0;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+    font-size: 11.5px;
+    font-weight: 600;
+    border-radius: 0;
+  }
+  .topbar #topbar-date::after,
+  .topbar #topbar-sipb::after {
+    content: "·";
+    margin-left: 10px;
+    color: var(--text-muted);
+  }
+  .save-status {
+    padding: 3px 10px;
+    font-size: 11.5px;
+  }
+  .save-error-banner {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .card, .stat-card {
+    padding: 16px;
+  }
+  .card {
+    margin-bottom: 18px;
+  }
+  /* minmax(0, …), bukan 1fr polos: 1fr tidak menyusut di bawah lebar isi,
+     jadi tabel 580px di dalam kartu Beranda ikut melebarkan kartunya
+     melewati tepi layar alih-alih scroll di dalam wadahnya. */
+  .grid-2, .grid-3, .grid-4, .grid-5 {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  /* Statistik kecil masih muat berpasangan. */
+  .grid-3:has(> .stat-card),
+  .grid-4:has(> .stat-card) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stat-value {
+    font-size: 19px;
+    overflow-wrap: anywhere;
+  }
+  .stat-card.is-primary .stat-value {
+    font-size: 30px;
+  }
+  .stat-row {
+    gap: 12px;
+  }
+  .checkbox-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .card-header input[type="text"],
+  .card-header input[type="search"],
+  .card-header select {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  /* Beberapa modul memasang min-width sebaris (mis. pemilih pasien 260px);
+     di HP itu harus boleh menyusut, kalau tidak kartunya yang meluber. */
+  .patient-banner > *,
+  .patient-banner select,
+  .card .flex > select,
+  .card .flex > input {
+    min-width: 0 !important;
+  }
+  .patient-banner {
+    padding: 14px 16px;
+    margin-bottom: 18px;
+  }
+  .public-wrap {
+    padding: 16px 12px;
+  }
+  .display-now {
+    padding: 26px 18px;
+  }
+  .display-patient {
+    font-size: 24px;
+  }
+}
+
+@media (max-width: 380px) {
+  .grid-3:has(> .stat-card),
+  .grid-4:has(> .stat-card),
+  .stat-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .display-number {
+    font-size: 60px;
+  }
+}
+
+/* Sentuh bukan hover: tanpa ini bayangan hover menempel sesudah ketukan dan
+   terbaca seperti keadaan terpilih yang macet. Setiap aturan di sini
+   mengecualikan :active — selama jari menempel, peramban sentuh melaporkan
+   :hover dan :active sekaligus, dan tanpa pengecualian itu blok ini (yang
+   datang belakangan) justru menghapus bayangan cekungnya tepat saat tombol
+   sedang ditekan. Itu sebabnya tombol sekunder dan menu samping selama ini
+   terasa diam saja di HP. */
+@media (hover: none) {
+  .nav-item:hover:not(.active):not(:active) {
+    box-shadow: none;
+    color: var(--text-soft);
+  }
+  .btn-secondary:hover:not(:active) {
+    color: var(--text);
+    box-shadow: var(--neu-raised-sm);
+  }
+  .btn-primary:hover:not(:active) {
+    background: var(--primary);
+  }
+  .autocomplete-item:hover:not(:active) {
+    box-shadow: none;
+    color: var(--text);
+  }
+}
+
+/* Kurangi gerakan: gerak ruangnya hilang sama sekali, bukan dipercepat —
+   Modern Web Guidance (motion) melarang memangkas durasi jadi nyaris nol
+   karena hasilnya justru lebih menyentak. Keadaan tekannya tetap terbaca
+   dari bayangan cekung dan warnanya, yang kini muncul seketika. */
+@media (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .sidebar.open,
+  .btn,
+  .btn-icon,
+  .nav-item,
+  .checkbox-item,
+  .autocomplete-item,
+  .patient-search-option,
+  .patient-search-clear,
+  .slot-btn,
+  input[type="file"]::file-selector-button {
+    transition: none;
+  }
+  .btn:active:not(:disabled),
+  .btn-icon:active:not(:disabled),
+  .nav-item:active:not(:disabled),
+  .slot-btn:active:not(:disabled) {
+    transform: none;
+  }
+  .confirm-dialog[open],
+  .confirm-dialog[open]::backdrop,
+  .modal-box[open],
+  .modal-box[open]::backdrop,
+  .toast,
+  .skeleton-block,
+  .auth-screen .lock-card,
+  .public-wrap .public-card,
+  .save-status.is-saving .save-dot {
+    animation: none;
+  }
+}
+
+/* Tablet besar berlayar sentuh melewati titik putus 900px tapi jarinya sama
+   saja, jadi target 44px mengikuti jenis penunjuknya, bukan hanya lebarnya
+   (Modern Web Guidance, form-factor-adaptation). */
+@media (pointer: coarse) and (min-width: 901px) {
+  .btn, .btn-sm, .nav-item, .checkbox-item, .slot-btn, .patient-search-clear {
+    min-height: 44px;
+  }
+  .btn-icon {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Layar kunci server (20 Des 2026): menutupi kerangka aplikasi sampai
+   server menerima PIN, dengan kartu kunci neumorphism yang sama. */
+.auth-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow-y: auto;
+}
+.auth-screen .lock-card { margin: auto; }
+
+/* Perangkap spam booking: manusia tidak pernah melihat atau mengisinya. */
+.bk-trap {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+/* Kode pemulihan yang ditampilkan sekali di Pengaturan. */
+.recovery-code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-align: center;
+  padding: 14px 10px;
+  border-radius: var(--radius);
+  box-shadow: var(--neu-inset-sm);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+/* Selama layar kunci atau rangka muat tampil, kerangka klinik tidak ikut
+   dirender terlihat: tidak ada menu yang bisa dijangkau keyboard atau
+   pembaca layar di belakangnya. */
+.tpmb-root:has(.auth-screen) #app-shell,
+.tpmb-root:has(.skeleton-screen) #app-shell,
+.tpmb-root:has(.boot-screen) #app-shell {
+  display: none;
+}
+
+/* ICD-10 dan antrean SATUSEHAT opsional (20 Des 2026). Panel dan chip
+   mengikuti neumorphism tanpa garis tegas yang dipilih pemilik. */
+.icd-search-wrap { position: relative; }
+.icd-selected { display: grid; gap: 8px; }
+.icd-chip {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; flex-wrap: wrap; padding: 10px 12px;
+  border-radius: var(--radius); box-shadow: var(--neu-inset-sm);
+}
+.icd-chip > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.autocomplete-empty { margin: 0; padding: 10px 12px; }
+.icd-picker .autocomplete-item { align-items: flex-start; flex-wrap: wrap; }
+.satusehat-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.satusehat-count { padding: 14px; border-radius: var(--radius); box-shadow: var(--neu-inset-sm); }
+.satusehat-count strong { display: block; font-size: 24px; line-height: 1.1; }
+.satusehat-issues { margin: 6px 0 0; padding-left: 18px; }
+.satusehat-issues li + li { margin-top: 3px; }
+.satusehat-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.satusehat-code { overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .satusehat-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .icd-chip { align-items: stretch; }
+  .icd-chip > span:last-child { width: 100%; }
+}
+
+/* Perbaikan uji klik 20 Des 2026 malam.
+   Kolom Aksi tabel menempel di kanan pada layar sempit supaya tombol
+   Panggil/Periksa/dll selalu terjangkau tanpa menggeser tabel dulu;
+   tabelnya tetap scroll di dalam kartu, halaman tidak ikut bergeser.
+   Penanda .action-col dipasang App.tsx pada kolom berkepala "Aksi". */
+@media (max-width: 900px) {
+  .table-wrap th.action-col,
+  .table-wrap td.action-col {
+    position: sticky;
+    right: 0;
+    z-index: 2;
+    background: var(--bg);
+    box-shadow: -10px 0 14px -10px rgba(169, 184, 198, 0.95);
+  }
+  .table-wrap td.action-col {
+    /* Sel aksi yang tadinya flex tetap menempel sebagai sel tabel. */
+    display: table-cell;
+  }
+  .table-wrap td.action-col .btn,
+  .table-wrap td.action-col a.btn {
+    margin: 0 6px 6px 0;
+  }
+}
+
+/* Topbar HP dua baris rapi (bug 22 Des 2026: satu baris nowrap membuat
+   tombol Menu menyusut dari 78px ke 45px dan labelnya terpotong begitu
+   judul menu panjang, peran hilang di ≤420px). Baris pertama Menu +
+   judul; baris kedua peran + keadaan simpan + Keluar/Kunci. Tombol
+   tidak pernah menyusut, yang menyusut hanya judul (ellipsis). */
+@media (max-width: 640px) {
+  .topbar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 8px;
+  }
+  .topbar-left {
+    flex: 1 1 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+  .topbar .mobile-menu-btn {
+    flex: 0 0 auto;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+  .page-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-right {
+    flex: 1 1 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  /* Tanggal dan SIPB keterangan saja: sembunyi di HP supaya baris
+     kedua cukup untuk peran, simpan, dan Keluar/Kunci. */
+  .topbar #topbar-date,
+  .topbar #topbar-sipb {
+    display: none;
+  }
+  .topbar #topbar-role,
+  .topbar .save-status {
+    white-space: nowrap;
+    flex: 0 0 auto;
+  }
+  #btn-lock-app {
+    min-height: 44px;
+    white-space: nowrap;
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+}
+@media (max-width: 420px) {
+  /* Layar sangat sempit: hanya jarak dan padding yang menyusut supaya
+     peran, teks simpan, dan Keluar/Kunci tetap terbaca utuh sebaris. */
+  .topbar-right { gap: 6px; }
+  .topbar .save-status { padding: 3px 8px; }
+  #btn-lock-app { padding: 8px 10px; }
+}

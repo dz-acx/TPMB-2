@@ -1,0 +1,9 @@
+/* Berkas ini hanya memuat Tailwind. Seluruh token warna, radius, bayangan,
+   dan gerak aplikasi hidup di satu tempat: blok :root di tpmb.css.
+   Token bawaan scaffold yang dulu ada di sini (--bg, --surface, --accent,
+   kawan-kawannya, plus mode gelap prefers-color-scheme) dihapus pada
+   20 Des 2026 karena namanya bertabrakan dengan token TPMB dan mode
+   gelapnya tidak pernah benar-benar bekerja: aplikasi ini memang hanya
+   terang, mengikuti neumorphism abu-biru yang dipilih. */
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
