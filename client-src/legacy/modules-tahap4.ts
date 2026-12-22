@@ -85,6 +85,40 @@ window.TPMB_TAHAP4 = (function () {
 
     let selectedDate = info.date;
     const kept = { name: '', phone: '', note: '' };
+    // Turnstile hanya tampil bila site key dikonfigurasi; tanpa itu
+    // formulir persis seperti sebelumnya. Token sekali pakai, jadi
+    // widget di-reset sesudah kiriman gagal.
+    const turnstileSiteKey = String(info.turnstileSiteKey || '').trim();
+    let turnstileToken = '';
+    let turnstileWidgetId = null;
+    const mountTurnstile = () => {
+      if (!turnstileSiteKey) return;
+      turnstileToken = '';
+      const renderWidget = () => {
+        const el = document.getElementById('bk-turnstile');
+        if (!el || !window.turnstile) return;
+        try {
+          turnstileWidgetId = window.turnstile.render(el, {
+            sitekey: turnstileSiteKey,
+            action: 'booking',
+            callback: (token) => { turnstileToken = String(token || ''); },
+            'expired-callback': () => { turnstileToken = ''; },
+            'error-callback': () => { turnstileToken = ''; },
+          });
+        } catch (e) { turnstileToken = ''; }
+      };
+      if (window.turnstile) { renderWidget(); return; }
+      let script = document.querySelector('script[data-tpmb-turnstile]');
+      if (!script) {
+        script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.defer = true;
+        script.setAttribute('data-tpmb-turnstile', '1');
+        document.head.appendChild(script);
+      }
+      script.addEventListener('load', renderWidget, { once: true });
+    };
     // Tanggal terpilih selalu ditulis lengkap bahasa Indonesia di bawah
     // pemilihnya, jadi format bawaan peramban tidak membingungkan.
     const dateHint = () => S.formatDateID(selectedDate);
@@ -130,12 +164,15 @@ window.TPMB_TAHAP4 = (function () {
                 <input type="text" id="bk-website" tabindex="-1" autocomplete="off" />
               </div>
 
+              ${turnstileSiteKey ? '<div id="bk-turnstile" class="mt-12" aria-label="Verifikasi keamanan"></div>' : ''}
               <button type="submit" class="btn btn-primary u-full">${I('kalender')} Kirim Permintaan Booking</button>
               <p class="text-muted mt-8">Nama dan nomor HP hanya dipakai untuk konfirmasi kunjungan ini. Sesudah permintaan terkirim, bidan akan menghubungi nomor HP/WhatsApp di atas untuk mengatur jam kunjungan. Booking belum jadi jadwal tetap sebelum dikonfirmasi bidan.</p>
             </form>
           </div>
         </div>
       `;
+
+      mountTurnstile();
 
       const keepInputs = () => {
         kept.name = document.getElementById('bk-name').value;
@@ -155,12 +192,16 @@ window.TPMB_TAHAP4 = (function () {
         submitBtn.disabled = true;
         submitBtn.textContent = 'Mengirim permintaan booking…';
         try {
+          if (turnstileSiteKey && !turnstileToken) {
+            throw new Error('Verifikasi keamanan belum lolos. Selesaikan verifikasi lalu coba lagi.');
+          }
           const res = await window.__TPMB_SUBMIT_BOOKING__({
             name: kept.name.trim(),
             phone: kept.phone.trim(),
             date: selectedDate,
             note: kept.note.trim(),
-            website: document.getElementById('bk-website').value
+            website: document.getElementById('bk-website').value,
+            'cf-turnstile-response': turnstileToken
           });
           kept.note = '';
           const waConfirm = res.practicePhone
@@ -175,6 +216,8 @@ window.TPMB_TAHAP4 = (function () {
               ${waConfirm}
             </div>`);
         } catch (err) {
+          turnstileToken = '';
+          try { if (window.turnstile && turnstileWidgetId !== null) window.turnstile.reset(turnstileWidgetId); } catch (e) {}
           submitBtn.disabled = false;
           submitBtn.innerHTML = `${I('kalender')} Kirim Permintaan Booking`;
           const failEl = document.getElementById('bk-result');
@@ -369,8 +412,8 @@ window.TPMB_TAHAP4 = (function () {
     const s = String(raw || '').trim();
     if (!s) return '';
     if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-      const d = new Date(s);
-      return isNaN(d.getTime()) ? '' : s;
+      const d = new Date(s + 'T00:00:00Z');
+      return isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== s ? '' : s;
     }
     const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
     if (m) {
@@ -378,8 +421,8 @@ window.TPMB_TAHAP4 = (function () {
       const mm = m[2].padStart(2, '0');
       const yyyy = m[3];
       const iso = `${yyyy}-${mm}-${dd}`;
-      const d = new Date(iso);
-      return isNaN(d.getTime()) ? '' : iso;
+      const d = new Date(iso + 'T00:00:00Z');
+      return isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso ? '' : iso;
     }
     return '';
   }
@@ -931,7 +974,7 @@ window.TPMB_TAHAP4 = (function () {
             <h2 class="card-title">Antrean per Kunjungan (${items.length}${items.length !== ssData.items.length ? ` dari ${ssData.items.length}` : ''})</h2>
             <button type="button" class="btn btn-primary" id="ss-send-queue" ${cfg.credentialsComplete && (counts.queued || counts.failed) ? '' : 'disabled'}>Kirim antrean ke ${envLabel}</button>
           </div>
-          ${!cfg.credentialsComplete ? '<p class="text-muted">Tombol kirim antrean belum aktif karena kredensial belum lengkap. Kunjungan yang siap tetap bisa masuk antrean dan akan menunggu dengan jujur.</p>' : '<p class="text-muted">Pengiriman antrean memproses maksimal 20 kunjungan per tekanan tombol. Resource yang sudah diterima tidak dibuat ulang ketika percobaan diulang.</p>'}
+          ${!cfg.credentialsComplete ? '<p class="text-muted">Tombol kirim antrean belum aktif karena kredensial belum lengkap. Kunjungan yang siap tetap bisa masuk antrean dan akan menunggu dengan jujur.</p>' : '<p class="text-muted">Pengiriman antrean memproses maksimal 5 kunjungan per tekanan tombol. Resource yang sudah diterima tidak dibuat ulang ketika percobaan diulang.</p>'}
           <div class="grid-3">
             <div class="form-group"><label for="ss-search">Cari pasien, No. RM, layanan, atau ICD-10</label><input type="search" id="ss-search" value="${esc(ssFilter.q)}" placeholder="Misal: Siti, ANC, Z34" /></div>
             <div class="form-group"><label for="ss-status-filter">Status</label><select id="ss-status-filter"><option value="">Semua status</option>${Object.entries(ssStatusLabel).map(([k, v]) => `<option value="${k}" ${ssFilter.status === k ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></div>

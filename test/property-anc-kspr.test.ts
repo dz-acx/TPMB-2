@@ -435,7 +435,7 @@ describe("100x property ANC 10T/KSPR, 5000 kasus acak", () => {
     await pastiTolak("jam rusak", (s) => s.ancRecords.unshift(sah({ time: "25:99" })));
     await pastiTolak("label karangan", (s) => s.ancRecords.unshift(sah({ visitLabel: "K9" })));
     await pastiTolak("label kosong", (s) => s.ancRecords.unshift(sah({ visitLabel: "" })));
-    // Label dilonggarkan : K1 bisa di tempat
+    // Label dilonggarkan (pemilik 21 Des 2026): K1 bisa di tempat
     // lain, K2/K3 di sini; K1 terlambat trimester 2/3 diterima.
     // sah() bawaan UK 20 minggu (trimester 2).
     await pastiTerima("label K1 di trimester 2", (s) => s.ancRecords.unshift(sah({ visitLabel: "K1" })));

@@ -640,21 +640,24 @@ function ensureEntry(
 /** Kirim dibatalkan pencatatannya: reset/ganti PIN di tengah
  *  kirim mengubah generasi auth atau menghapus entri antrean. */
 class SendAborted extends Error {
-  constructor() {
-    super("Data direset atau PIN diganti di tengah kirim, jadi hasil kirim ini tidak dicatat ke data baru. Periksa status kunjungan di Kemenkes sebelum mengirim ulang.");
+  constructor(message = "Data direset atau PIN diganti di tengah kirim, jadi hasil kirim ini tidak dicatat ke data baru. Periksa status kunjungan di Kemenkes sebelum mengirim ulang.") {
+    super(message);
     this.name = "SendAborted";
   }
 }
+const MUTATION_ABORTED =
+  "Sesi tidak berlaku lagi karena PIN diganti atau data direset di tengah proses, jadi perubahan SATUSEHAT ini tidak dicatat. Masuk lagi lalu ulangi.";
 async function mutateEntry<T>(
   kv: Kv, key: string,
   create: { service: SatusehatService; recordId: string } | null,
   env: SatusehatEnvironment | null,
   fn: (entry: QueueEntry) => T,
   guardAuthRaw?: string,
+  guardMessage?: string,
 ): Promise<T> {
   for (let attempt = 0; attempt < 40; attempt++) {
     if (guardAuthRaw !== undefined
-      && (await kv.read(sec.KEYS.auth)) !== guardAuthRaw) throw new SendAborted();
+      && (await kv.read(sec.KEYS.auth)) !== guardAuthRaw) throw new SendAborted(guardMessage);
     const raw = await kv.read(sec.KEYS.satusehatQueue);
     let parsed: unknown = [];
     try { parsed = raw ? JSON.parse(raw) : []; } catch { parsed = []; }
@@ -681,7 +684,7 @@ async function mutateEntry<T>(
         : (await kv.write(sec.KEYS.satusehatQueue, next), true);
     if (claimed) return result;
     if (guardAuthRaw !== undefined
-      && (await kv.read(sec.KEYS.auth)) !== guardAuthRaw) throw new SendAborted();
+      && (await kv.read(sec.KEYS.auth)) !== guardAuthRaw) throw new SendAborted(guardMessage);
     await new Promise((r) => setTimeout(r, Math.random() * 4));
   }
   throw new Error("Antrean SATUSEHAT sedang diubah bersamaan. Coba lagi sebentar.");
@@ -725,7 +728,7 @@ export async function saveSatusehatConfig(
   token: string,
   input: { environment: SatusehatEnvironment; organizationId: string; clientId: string; practitionerIhs: string; locationId: string },
 ) {
-  await sec.requireBidanSession(kv, token, "mengatur kredensial SATUSEHAT");
+  const { gen } = await sec.requireBidanSessionGen(kv, token, "mengatur kredensial SATUSEHAT");
   for (const [label, value] of [
     ["Organization ID", input.organizationId], ["Client ID", input.clientId],
     ["Nomor IHS bidan/praktisi", input.practitionerIhs],
@@ -742,11 +745,28 @@ export async function saveSatusehatConfig(
     practitionerIhs: input.practitionerIhs.trim(),
     locationId: input.locationId.trim(),
   };
-  await kv.write(sec.KEYS.satusehatConfig, JSON.stringify(clean));
+  // Penulisan terikat KEYS.auth pada klaim yang sama (TOCTOU):
+  // ganti PIN yang mencabut sesi ini di tengah jalan membuat
+  // klaim gagal dan konfigurasi tidak tertimpa sesi mati.
+  let claimedAuthRaw: string | null = null;
+  for (let attempt = 0; attempt < 30 && claimedAuthRaw === null; attempt++) {
+    const [configRaw, authRaw] = await Promise.all([
+      kv.read(sec.KEYS.satusehatConfig), kv.read(sec.KEYS.auth),
+    ]);
+    sec.assertBidanAuthGen(authRaw, gen);
+    const claimed = await sec.claimWrites(kv, [
+      { key: sec.KEYS.satusehatConfig, expected: configRaw, value: JSON.stringify(clean) },
+      { key: sec.KEYS.auth, expected: authRaw, value: authRaw },
+    ]);
+    if (claimed) claimedAuthRaw = authRaw;
+    else await new Promise((r) => setTimeout(r, Math.random() * 4));
+  }
+  if (claimedAuthRaw === null) throw new Error("Permintaan sedang ramai. Coba lagi sebentar.");
   tokenCache.clear();
-  await sec.appendServerAudit(
+  await sec.appendServerAuditGuarded(
     kv, "Bridging", "Atur SATUSEHAT",
     `Lingkungan ${input.environment}; Organization ID ${clean.organizationId ? "terisi" : "kosong"}, Client ID ${clean.clientId ? "terisi" : "kosong"}, IHS praktisi ${clean.practitionerIhs ? "terisi" : "kosong"}, Location ID ${clean.locationId ? "terisi" : "kosong"}. Secret tidak dicatat.`,
+    [{ key: sec.KEYS.auth, expected: claimedAuthRaw }],
   );
   const { state } = await loadAll(kv);
   return configFor(kv, state);
@@ -759,7 +779,7 @@ export async function saveSatusehatPreparation(
   time: string,
   icd10: IcdDiagnosis[],
 ) {
-  await sec.requireBidanSession(kv, token, "melengkapi persiapan SATUSEHAT");
+  const { authRaw: guardAuthRaw } = await sec.requireBidanSessionGen(kv, token, "melengkapi persiapan SATUSEHAT");
   const { state, entries, config } = await loadAll(kv);
   const c = findCandidate(state, entries, key, config);
   if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error("Jam kunjungan tidak valid.");
@@ -784,13 +804,13 @@ export async function saveSatusehatPreparation(
         slice.lastError = "";
       }
       addHistory(slice, "draft", "Jam dan diagnosis persiapan diperbarui Bidan; catatan klinis asal tidak ditimpa.");
-    });
-  await sec.appendServerAudit(kv, "Bridging", "Lengkapi Persiapan SATUSEHAT", `${SERVICE_LABELS[c.service]} ${s(c.record["id"])}: jam ${time || "tetap"}, ICD-10 ${diagnoses.map((x) => x.code).join(", ") || "kosong"}`);
+    }, guardAuthRaw, MUTATION_ABORTED);
+  await sec.appendServerAuditGuarded(kv, "Bridging", "Lengkapi Persiapan SATUSEHAT", `${SERVICE_LABELS[c.service]} ${s(c.record["id"])}: jam ${time || "tetap"}, ICD-10 ${diagnoses.map((x) => x.code).join(", ") || "kosong"}`, [{ key: sec.KEYS.auth, expected: guardAuthRaw }]);
   return freshItem(kv, key, config);
 }
 
 export async function queueSatusehat(kv: Kv, token: string, key: string) {
-  await sec.requireBidanSession(kv, token, "memasukkan kunjungan ke antrean SATUSEHAT");
+  const { authRaw: guardAuthRaw } = await sec.requireBidanSessionGen(kv, token, "memasukkan kunjungan ke antrean SATUSEHAT");
   const { state, entries, config } = await loadAll(kv);
   const c = findCandidate(state, entries, key, config);
   if (c.issues.length) throw new Error(`Belum bisa masuk antrean: ${c.issues.join("; ")}.`);
@@ -813,13 +833,13 @@ export async function queueSatusehat(kv: Kv, token: string, key: string) {
           ? `Masuk antrean kirim manual ke ${envLabel(config.environment)}.`
           : `Siap secara klinis, menunggu ${config.missing.join(", ")}. Tidak ada permintaan jaringan.`);
       return slice.state;
-    });
-  await sec.appendServerAudit(kv, "Bridging", "Antre SATUSEHAT", `${SERVICE_LABELS[c.service]} ${s(c.patient?.["noRM"])} ${c.date} masuk antrean ${envLabel(config.environment)} (${queuedState})`);
+    }, guardAuthRaw, MUTATION_ABORTED);
+  await sec.appendServerAuditGuarded(kv, "Bridging", "Antre SATUSEHAT", `${SERVICE_LABELS[c.service]} ${s(c.patient?.["noRM"])} ${c.date} masuk antrean ${envLabel(config.environment)} (${queuedState})`, [{ key: sec.KEYS.auth, expected: guardAuthRaw }]);
   return freshItem(kv, key, config);
 }
 
 export async function unqueueSatusehat(kv: Kv, token: string, key: string) {
-  await sec.requireBidanSession(kv, token, "mengeluarkan kunjungan dari antrean SATUSEHAT");
+  const { authRaw: guardAuthRaw } = await sec.requireBidanSessionGen(kv, token, "mengeluarkan kunjungan dari antrean SATUSEHAT");
   const { state, entries, config } = await loadAll(kv);
   const c = findCandidate(state, entries, key, config);
   const fingerprint = fingerprintOf(state, c, config);
@@ -837,14 +857,22 @@ export async function unqueueSatusehat(kv: Kv, token: string, key: string) {
       slice.queuedAt = "";
       slice.lastError = "";
       addHistory(slice, "draft", `Dikeluarkan dari antrean ${envLabel(config.environment)} oleh Bidan.`);
-    });
+    }, guardAuthRaw, MUTATION_ABORTED);
   return freshItem(kv, key, config);
 }
 
 // ------------------------------------------------------------- payload FHIR
 
 export function witaToUtc(date: string, time: string): string {
-  const d = new Date(`${date}T${time || "00:00"}:00+08:00`);
+  // Rekam lama bisa punya tanggal/jam kosong atau rusak (mis.
+  // 31 Februari yang diam-diam bergeser di Date): kembalikan
+  // kosong, jangan RangeError. Candidate sudah menandai tanggal/
+  // jam tidak valid sebagai issues, jadi preview/fingerprint
+  // tetap jalan dan kirim tetap berhenti di issues itu.
+  const t = time || "00:00";
+  if (!validDate(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)) return "";
+  const d = new Date(`${date}T${t}:00+08:00`);
+  if (Number.isNaN(d.getTime())) return "";
   return d.toISOString().replace(/\.\d{3}Z$/, "+00:00");
 }
 function identifier(kind: string, org: string, value: string) {

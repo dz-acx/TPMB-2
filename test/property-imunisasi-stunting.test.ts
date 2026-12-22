@@ -710,5 +710,7 @@ describe("100x property imunisasi + stunting/KPSP, 5000 kasus acak", () => {
     console.log(`property imunisasi stunting: terima=${accepted} tolak=${rejected}`);
     expect(accepted).toBeGreaterThan(CASES / 10);
     expect(rejected).toBeGreaterThan(CASES / 10);
-  }, 300000);
+    // 5.000 kasus state membesar di CPU bersama bisa melewati
+    // 300 detik tanpa kegagalan invarian (22 Des 2026).
+  }, 900000);
 });

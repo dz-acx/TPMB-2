@@ -33,7 +33,7 @@ const addDays = (iso: string, days: number) => {
 };
 const daysBetween = (a: string, b: string) =>
   Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
-const HPHT = "2026-03-16"; // HPL = TODAY, UK lahir 280 hari
+const HPHT = addDays(TODAY, -280); // HPL = TODAY, UK lahir 280 hari
 
 function delivery(over: any = {}): any {
   return {
@@ -94,7 +94,7 @@ function baseState(): any {
     queueDisplay: { currentCall: null, history: [] },
     counters: { noRM: 62, invoice: 0, queueByDate: {} },
     patients, queues: [],
-    ancRecords: [{ id: "ancLama", patientId: "pat1", date: "2025-09-01", hpht: "2025-06-01", hpl: "2026-03-08", nextVisitDate: "2025-09-29" }, { id: "ancPat1", patientId: "pat1", date: "2026-12-14", hpht: HPHT, hpl: TODAY, nextVisitDate: TODAY }],
+    ancRecords: [{ id: "ancLama", patientId: "pat1", date: "2025-09-01", hpht: "2025-06-01", hpl: "2026-03-08", nextVisitDate: "2025-09-29" }, { id: "ancPat1", patientId: "pat1", date: addDays(TODAY, -7), hpht: HPHT, hpl: TODAY, nextVisitDate: TODAY }],
     kbRecords: [], immunizations: [], invoices: [],
     deliveries,
     nifasRecords: [
@@ -356,7 +356,10 @@ describe("100x property persalinan + nifas, 5000 kasus acak", () => {
     await pastiTerima("jadwal kontrol sah sesudah kunjungan", (s) => s.nifasRecords.unshift(nifas({ id: "nS4", patientId: "ibu40", date: addDays(TODAY, -2), stage: "KF4", nextVisitDate: addDays(TODAY, 7) })));
 
     const CASES = Number(process.env.PROPERTY_CASES ?? 5000);
-    const usedNifas = new Set<string>(["pat1|" + TODAY + "|KF1", "ibu40|" + TODAY + "|KF4", "ibu40|" + addDays(TODAY, -1) + "|KF4", "ibu40|" + addDays(TODAY, -2) + "|KF4"]);
+    const usedNifas = new Set<string>([
+      "pat1|" + TODAY + "|KF1", "ibu40|" + TODAY + "|KF4",
+      "ibu40|" + addDays(TODAY, -1) + "|KF4", "ibu40|" + addDays(TODAY, -2) + "|KF4",
+    ]);
     for (let i = 0; i < CASES; i++) {
       const kind = int(0, 9);
       if (kind <= 3) {

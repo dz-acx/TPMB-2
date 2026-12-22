@@ -1562,16 +1562,29 @@ export async function setPin(
     }
     throw new Error("Permintaan sedang ramai. Coba lagi sebentar.");
   }
-  // Klaim auth atomik dengan pemeriksaan di potret yang diklaim
-  // (akar INTI #2 + #8): generasi sesi wajib masih berlaku dan PIN
-  // baru wajib beda dari PIN peran lain PADA potret itu. Dua ganti
-  // PIN bersamaan ke nilai yang sama: yang kalah klaim membaca
-  // ulang, melihat PIN peran lain sudah sama, lalu ditolak.
-  let auth: AuthStore | null = null;
-  for (let attempt = 0; attempt < 30 && !auth; attempt++) {
-    const authRaw = await kv.read(KEYS.auth);
+  // Satu klaim atomik auth+sesi+audit seperti jalur pemulihan,
+  // dengan pemeriksaan di potret yang diklaim (akar INTI #2 + #8):
+  // generasi sesi wajib masih berlaku dan PIN baru wajib beda dari
+  // PIN peran lain PADA potret itu. Dua ganti PIN bersamaan ke
+  // nilai yang sama: yang kalah klaim membaca ulang, melihat PIN
+  // peran lain sudah sama, lalu ditolak. Auth dan sesi berubah
+  // dalam transaksi yang sama, jadi request paralel tab yang sama
+  // tidak pernah melihat gen auth baru dengan gen sesi lama.
+  const currentHash = await sha256Hex(token);
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const [authRaw, sessionsRaw, auditRaw] = await Promise.all([
+      kv.read(KEYS.auth), kv.read(KEYS.sessions), kv.read(KEYS.audit),
+    ]);
     const current = parseAuthRaw(authRaw);
     assertGen(current, "bidan", sessionGen);
+    const sessions = parseSessions(sessionsRaw);
+    const alive = sessions.some(
+      (s) => s.role === "bidan" && (s.scope === undefined || s.scope === "clinic")
+        && constantTimeEqual(s.tokenHash, currentHash),
+    );
+    if (!alive) {
+      throw new Error("Sesi tidak berlaku atau sudah kedaluwarsa. Masuk lagi dengan PIN Anda.");
+    }
     if (clean) {
       const other: Role = validTarget === "bidan" ? "asisten" : "bidan";
       if (current[other] && await verifyPinRecord(current[other], clean)) {
@@ -1585,39 +1598,35 @@ export async function setPin(
       ...next.gen,
       [validTarget]: (Number(next.gen?.[validTarget]) || 0) + 1,
     };
-    if (validTarget === "bidan" && clean && !recoverySession) delete next.recovery;
-    const nextRaw = JSON.stringify(pickAuth(next));
-    const claimed = kv.writeIfUnchanged
-      ? await kv.writeIfUnchanged(KEYS.auth, authRaw, nextRaw)
-      : (await kv.write(KEYS.auth, nextRaw), true);
-    if (claimed) auth = pickAuth(next);
-  }
-  if (!auth) throw new Error("Permintaan sedang ramai. Coba lagi sebentar.");
-  if (!recoverySession) {
+    if (validTarget === "bidan" && clean) delete next.recovery;
+    const nextAuth = pickAuth(next);
     // Sesi lama peran yang PIN-nya berganti dicabut, kecuali sesi
-    // yang sedang dipakai Bidan untuk menggantinya.
-    const currentHash = await sha256Hex(token);
-    await mutateSessions(kv, (sessions) => ({
-      next: sessions
-        .filter((s) => s.role !== validTarget || constantTimeEqual(s.tokenHash, currentHash))
-        .map((s) => constantTimeEqual(s.tokenHash, currentHash)
-          ? { ...s, gen: Number(auth.gen?.[s.role]) || 0 }
-          : s),
-      result: null,
-    }));
+    // yang sedang dipakai Bidan untuk menggantinya; sesi itu
+    // dipertahankan dengan gen barunya.
+    const nextSessions = capSessions(sessions
+      .filter((s) => s.role !== validTarget || constantTimeEqual(s.tokenHash, currentHash))
+      .map((s) => constantTimeEqual(s.tokenHash, currentHash)
+        ? { ...s, gen: Number(nextAuth.gen?.[s.role]) || 0 }
+        : s));
+    const entry = {
+      ...serverAuditEntry(
+        "Keamanan",
+        clean ? "Atur PIN" : "Hapus PIN",
+        `PIN ${validTarget === "bidan" ? "Bidan" : "Asisten"} ${clean ? "diperbarui" : "dihapus"}`,
+      ),
+      actorRole: "bidan", actor: "Bidan", receivedAt: new Date().toISOString(),
+    };
+    const claimed = await claimAll(kv, [
+      { key: KEYS.auth, expected: authRaw, value: JSON.stringify(nextAuth) },
+      { key: KEYS.sessions, expected: sessionsRaw, value: JSON.stringify(nextSessions) },
+      { key: KEYS.audit, expected: auditRaw, value: auditJson([entry, ...parseJsonArray(auditRaw)]) },
+    ]);
+    if (claimed) {
+      return { hasBidan: Boolean(nextAuth.bidan), hasAsisten: Boolean(nextAuth.asisten) };
+    }
+    await new Promise((r) => setTimeout(r, Math.random() * 4));
   }
-  await appendAudit(
-    kv,
-    [serverAuditEntry(
-      "Keamanan",
-      recoverySession ? "Pemulihan PIN" : clean ? "Atur PIN" : "Hapus PIN",
-      recoverySession
-        ? "PIN Bidan dipasang ulang dengan kode pemulihan"
-        : `PIN ${validTarget === "bidan" ? "Bidan" : "Asisten"} ${clean ? "diperbarui" : "dihapus"}`,
-    )],
-    "bidan",
-  );
-  return { hasBidan: Boolean(auth.bidan), hasAsisten: Boolean(auth.asisten) };
+  throw new Error("Permintaan sedang ramai. Coba lagi sebentar.");
 }
 
 /**
@@ -1851,6 +1860,27 @@ function enforceAssistantRules(
   // Nilai yang disaring dari Asisten (audit #6) dipertahankan dari
   // server: null hasil saringan berarti "tidak diubah", sedangkan
   // nominal klaim BPJS lama yang coba diganti angka lain ditolak.
+  // Tutup Kasir hanya untuk Bidan: payload Asisten yang mengubah
+  // shiftClosings ditolak, kecuali payload kosong (kunci tidak
+  // dibawa klien) atau hasil redaksi persis seperti yang diterima
+  // Asisten (total/byMethod null) / nilai server utuh tak diubah.
+  const incomingShifts = asArray(next["shiftClosings"]);
+  if (incomingShifts.length) {
+    const currentShifts = asArray(current["shiftClosings"]);
+    const redactedShifts = currentShifts.map((sh) => {
+      const copy: AnyRecord = { ...sh, total: null };
+      const byMethod = asRecord(sh["byMethod"]);
+      copy["byMethod"] = Object.fromEntries(
+        Object.keys(byMethod).map((k) => [k, null]),
+      );
+      return copy;
+    });
+    const incomingJson = JSON.stringify(incomingShifts);
+    if (incomingJson !== JSON.stringify(redactedShifts)
+      && incomingJson !== JSON.stringify(currentShifts)) {
+      throw new Error("Akses ditolak: Tutup Kasir hanya untuk Bidan Pemilik.");
+    }
+  }
   next["shiftClosings"] = asArray(current["shiftClosings"]);
   const currentClaims = new Map(asArray(current["bpjsClaims"]).map((c) => [str(c["id"]), c]));
   for (const claim of asArray(next["bpjsClaims"])) {
@@ -1863,9 +1893,6 @@ function enforceAssistantRules(
     }
   }
 
-  if (JSON.stringify(asArray(next["shiftClosings"])) !== JSON.stringify(asArray(current["shiftClosings"]))) {
-    throw new Error("Akses ditolak: Tutup Kasir hanya untuk Bidan Pemilik.");
-  }
   const currentInvoices = new Map(asArray(current["invoices"]).map((i) => [str(i["id"]), i]));
   for (const inv of asArray(next["invoices"])) {
     const before = currentInvoices.get(str(inv["id"]));
@@ -5538,7 +5565,7 @@ export async function submitPublicBooking(kv: Kv, input: BookingInput) {
 
   const state = await loadState(kv, { assets: [] });
   const settings = publicSettings(state);
-  // Booking publik hanya halaman daftar :
+  // Booking publik hanya halaman daftar (keputusan pemilik 20 Des 2026):
   // pasien tidak memilih layanan dan tidak melihat biaya. Layanan dan
   // tarif ditentukan bidan di dalam aplikasi saat konfirmasi/periksa,
   // jadi tidak ada layanan/biaya karangan yang tersimpan dari publik.
@@ -5720,6 +5747,25 @@ export async function getPublicDisplay(kv: Kv, date: string) {
 export async function requireBidanSession(kv: Kv, token: string, what: string): Promise<Role> {
   await ensureMigrated(kv);
   return requireBidan(kv, token, what);
+}
+/** Sesi Bidan + generasi PIN + potret auth persis yang membuktikan
+ *  generasi itu. Mutasi SATUSEHAT mengikat penulisannya ke potret
+ *  ini (claimWrites dengan KEYS.auth sebagai penjaga), jadi sesi
+ *  yang dicabut ganti PIN di tengah jalan tidak bisa menimpa
+ *  konfigurasi/antrean. */
+export async function requireBidanSessionGen(
+  kv: Kv, token: string, what: string,
+): Promise<{ gen: number; authRaw: string }> {
+  await ensureMigrated(kv);
+  await requireBidan(kv, token, what);
+  const { gen } = await requireSessionGen(kv, token);
+  const authRaw = await kv.read(KEYS.auth);
+  assertGen(parseAuthRaw(authRaw), "bidan", gen);
+  return { gen, authRaw };
+}
+/** Generasi Bidan pada potret auth ini wajib masih gen sesi. */
+export function assertBidanAuthGen(authRaw: string, gen: number): void {
+  assertGen(parseAuthRaw(authRaw), "bidan", gen);
 }
 export async function loadClinicState(kv: Kv): Promise<AnyRecord> {
   await ensureMigrated(kv);

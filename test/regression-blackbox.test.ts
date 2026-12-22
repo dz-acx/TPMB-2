@@ -47,7 +47,7 @@ function fakeEnv() {
       };
     },
   };
-  return { env: { DB, TURNSTILE_SECRET: SECRET } as never, store, today };
+  return { env: { DB, SATUSEHAT_SECRET_KEY: SECRET } as never, store, today };
 }
 
 let ipSeq = 0;
@@ -105,7 +105,7 @@ describe("booking bersamaan tanpa slot jam", () => {
   });
 });
 
-// Booking publik hanya halaman daftar :
+// Booking publik hanya halaman daftar (keputusan pemilik 20 Des 2026):
 // layanan dan biaya tidak boleh keluar ke publik, dan cangkang aplikasi
 // tidak boleh tampil di rute publik.
 describe("booking publik tanpa layanan/biaya", () => {

@@ -43,6 +43,18 @@ CHUNK_SIZE = 124000
 LOCK_TTL_SECONDS = 1800
 
 
+def validate_config(db_id=None, script=None):
+    """Tolak DB_ID/SCRIPT tak sah sebelum disisipkan ke kode JS."""
+    db_id = DB_ID if db_id is None else db_id
+    script = SCRIPT if script is None else script
+    try:
+        uuid.UUID(str(db_id))
+    except (ValueError, AttributeError, TypeError):
+        raise SystemExit("DITOLAK: DB_ID bukan UUID yang sah (set TPMB_D1_DATABASE_ID)")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", str(script)):
+        raise SystemExit("DITOLAK: SCRIPT bukan nama Worker yang sah")
+
+
 def sha256_hex(data):
     if isinstance(data, str):
         data = data.encode()
@@ -181,7 +193,8 @@ def run_execute(code, label, expect_marker):
 
 
 def _db_js():
-    return f"const db='/accounts/'+accountId+'/d1/database/{DB_ID}/query';"
+    return ("const db='/accounts/'+accountId+'/d1/database/'"
+            f"+{json.dumps(DB_ID)}+'/query';")
 
 
 def build_first_chunk_code(manifest, lock_data):
@@ -210,7 +223,7 @@ def build_first_chunk_code(manifest, lock_data):
   }}
   // Preview mati SEBELUM PUT pertama.
   await cloudflare.request({{method:'POST',
-    path:'/accounts/'+accountId+'/workers/scripts/{SCRIPT}/subdomain',
+    path:'/accounts/'+accountId+'/workers/scripts/'+{json.dumps(SCRIPT)}+'/subdomain',
     body:{{enabled:true,previews_enabled:false}}}});
   await q('INSERT INTO deploy_chunks (idx, data) VALUES (-2, ?)',
           [deployId + ':manifest:' + {json.dumps(json.dumps(stored_manifest))}]);
@@ -283,9 +296,9 @@ def build_final_code(manifest, lock_data):
     form.append('metadata', new Blob([JSON.stringify(metadata)],{{type:'application/json'}}));
     form.append('worker.js', new Blob([codeText],{{type:'application/javascript+module'}}),'worker.js');
     const put = await cloudflare.request({{method:'PUT',
-      path:'/accounts/'+accountId+'/workers/scripts/{SCRIPT}', body:form}});
+      path:'/accounts/'+accountId+'/workers/scripts/'+{json.dumps(SCRIPT)}, body:form}});
     await cloudflare.request({{method:'POST',
-      path:'/accounts/'+accountId+'/workers/scripts/{SCRIPT}/subdomain',
+      path:'/accounts/'+accountId+'/workers/scripts/'+{json.dumps(SCRIPT)}+'/subdomain',
       body:{{enabled:true,previews_enabled:false}}}});
     await cleanup();
     return {{marker:'DEPLOY_OK', chunks:chunks.length, bytes:codeText.length,
@@ -303,6 +316,7 @@ def main(argv=None):
                         help="cek segar + hash + metadata saja, tanpa API Cloudflare")
     parser.add_argument("--root", default=str(ROOT), help="folder proyek (uji)")
     args = parser.parse_args(argv)
+    validate_config()
     root = pathlib.Path(args.root)
     worker = check_fresh(root)
     data = worker.read_bytes()

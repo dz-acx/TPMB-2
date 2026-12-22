@@ -61,3 +61,10 @@ dan `CLOUDFLARE_EXECUTE_CLI` dari environment; uji keringnya:
 - `test/` uji regresi + property, semua data samaran
 - `build.mjs` + `embed.py` pembangunan; `wrangler.toml` konfigurasi
   contoh (ID placeholder)
+
+## Turnstile booking publik (opsional)
+Bila Workers Secret `TURNSTILE_SECRET` terisi, booking publik wajib
+lolos verifikasi Turnstile (fail-closed). Widget tampil di formulir
+booking hanya bila variabel publik `TURNSTILE_SITE_KEY` terisi.
+Kosong keduanya = honeypot + batas anti-spam bawaan. Pasang site key
+dan secret sepasang dari widget Turnstile Anda sendiri.

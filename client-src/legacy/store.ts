@@ -244,7 +244,8 @@ window.TPMB_STORE = (function () {
       return 'Nomor HP/WhatsApp tidak wajar. Gunakan format 08xxxxxxxxxx (9-13 digit) atau +628xxxxxxxxxx.';
     }
     if (!dob) return requireDob ? 'Tanggal lahir wajib diisi.' : '';
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || isNaN(new Date(dob + 'T00:00:00').getTime())) {
+    const dobDate = new Date(dob + 'T00:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || isNaN(dobDate.getTime()) || dobDate.toISOString().slice(0, 10) !== dob) {
       return 'Tanggal lahir tidak bisa dibaca.';
     }
     if (dob > todayISO()) return 'Tanggal lahir tidak boleh di masa depan.';

@@ -11,10 +11,12 @@ import { EMBEDDED, ASSET_VERSIONS } from "./assets-embedded";
 
 interface Env {
   DB: D1Database;
-  // Opsional, belum aktif: isi secret Turnstile lewat dashboard/wrangler
-  // secret dan tambahkan widget di formulir booking sebelum mengaktifkan.
-  // Selama kosong, booking dilindungi honeypot + batas anti-spam server.
+  // Turnstile booking publik (22 Des 2026): aktif hanya bila
+  // TURNSTILE_SECRET terisi; site key publik dikirim ke formulir
+  // booking lewat getPublicBooking. Selama secret kosong, booking
+  // dilindungi honeypot + batas anti-spam yang sudah berjalan.
   TURNSTILE_SECRET?: string;
+  TURNSTILE_SITE_KEY?: string;
   // Kunci enkripsi secret SATUSEHAT (Workers Secret, tahap 2). Belum
   // dipasang: simpan secret SATUSEHAT ditolak sampai kunci ini ada,
   // supaya secret tidak pernah tersimpan plaintext di D1.
@@ -25,10 +27,15 @@ interface Env {
 // header keamanan di semua jawaban, asal permintaan diperiksa, ukuran
 // kiriman dibatasi, dan batas laju per IP untuk login/booking sebagai
 // lapisan tambahan di atas kunci PIN 5x dan anti-spam booking yang ada.
-const SECURITY_HEADERS: Record<string, string> = {
+function securityHeaders(turnstile = false): Record<string, string> {
+  // Domain Turnstile hanya dibuka di CSP bila site key dikonfigurasi;
+  // tanpa itu CSP tetap seketat sebelumnya.
+  const ts = turnstile ? " https://challenges.cloudflare.com" : "";
+  return {
   "content-security-policy":
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; " +
+    `default-src 'self'; script-src 'self'${ts}; style-src 'self' 'unsafe-inline'; ` +
+    `img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'${ts}; ` +
+    `frame-src${ts || " 'none'"}; ` +
     "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
   "strict-transport-security": "max-age=31536000; includeSubDomains",
   "x-content-type-options": "nosniff",
@@ -37,7 +44,9 @@ const SECURITY_HEADERS: Record<string, string> = {
   "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
   "cross-origin-opener-policy": "same-origin",
   "x-robots-tag": "noindex, nofollow",
-};
+  };
+}
+const SECURITY_HEADERS = securityHeaders();
 
 const rateBuckets = new Map<string, number[]>();
 export function __rateLimitedForTest(key: string, max: number, windowMs: number) { return rateLimited(key, max, windowMs); }
@@ -176,7 +185,24 @@ function kv(env: Env): sec.Kv {
       const tokenBytes = new Uint8Array(16);
       crypto.getRandomValues(tokenBytes);
       const token = Array.from(tokenBytes, (b) => b.toString(16).padStart(2, "0")).join("");
-      const conds = writes.map(() =>
+      // Batas keras D1: 100 bound parameters per statement. Syarat
+      // EXISTS dipecah per 40 writes (maks 84 params) menjadi rantai
+      // gerbang dalam batch yang sama: langkah pertama memasang
+      // token-0 hanya bila gerbang kosong dan kelompok syaratnya
+      // terpenuhi, langkah berikutnya mengubah token-i-1 menjadi
+      // token-i hanya bila kelompok syaratnya terpenuhi. Satu
+      // kelompok gagal = token akhir tidak pernah ada, tulisan
+      // (terikat token akhir) tidak jalan, semantik tetap
+      // semua-atau-tidak-sama-sekali.
+      const GATE_GROUP = 40;
+      const groups: typeof writes[] = [];
+      for (let i = 0; i < writes.length; i += GATE_GROUP) {
+        groups.push(writes.slice(i, i + GATE_GROUP));
+      }
+      if (!groups.length) groups.push([]);
+      const tokens = groups.map((_, i) => `${token}-${i}`);
+      const finalToken = tokens[tokens.length - 1]!;
+      const condsOf = (group: typeof writes) => group.map(() =>
         "EXISTS (SELECT 1 FROM settings WHERE key = ? AND value = ?)",
       ).join(" AND ");
       const stmts = [
@@ -184,21 +210,29 @@ function kv(env: Env): sec.Kv {
           "INSERT INTO settings (key, value) SELECT ?, ? WHERE " +
             "(NOT EXISTS (SELECT 1 FROM settings WHERE key = ?) OR " +
             "EXISTS (SELECT 1 FROM settings WHERE key = ? AND value = ''))" +
-            (conds ? ` AND ${conds}` : "") +
+            (groups[0]!.length ? ` AND ${condsOf(groups[0]!)}` : "") +
             " ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value = ''",
-        ).bind(gateKey, token, gateKey, gateKey,
-          ...writes.flatMap((w) => [w.key, w.expected])),
+        ).bind(gateKey, tokens[0], gateKey, gateKey,
+          ...groups[0]!.flatMap((w) => [w.key, w.expected])),
+        ...groups.slice(1).map((group, i) =>
+          env.DB.prepare(
+            "UPDATE settings SET value = ? WHERE key = ? AND value = ?" +
+              ` AND ${condsOf(group)}`,
+          ).bind(tokens[i + 1], gateKey, tokens[i],
+            ...group.flatMap((w) => [w.key, w.expected])),
+        ),
         ...writes.map((w) =>
           env.DB.prepare(
             "UPDATE settings SET value = ? WHERE key = ? AND value = ? " +
               "AND EXISTS (SELECT 1 FROM settings WHERE key = ? AND value = ?)",
-          ).bind(w.value, w.key, w.expected, gateKey, token),
+          ).bind(w.value, w.key, w.expected, gateKey, finalToken),
         ),
-        // Gerbang dikosongkan lagi dalam transaksi yang sama;
-        // token tidak pernah terlihat di luar klaim ini.
+        // Gerbang dikosongkan lagi dalam transaksi yang sama,
+        // token mana pun yang sempat terpasang; token tidak pernah
+        // terlihat di luar klaim ini.
         env.DB.prepare(
-          "UPDATE settings SET value = ? WHERE key = ? AND value = ?",
-        ).bind("", gateKey, token),
+          `UPDATE settings SET value = ? WHERE key = ? AND value IN (${tokens.map(() => "?").join(", ")})`,
+        ).bind("", gateKey, ...tokens),
       ];
       const results = await env.DB.batch(stmts);
       return results.every((r) => (r.meta?.changes ?? 0) === 1);
@@ -206,12 +240,54 @@ function kv(env: Env): sec.Kv {
   };
 }
 
+export function __claimBatchForTest(
+  env: Env,
+  writes: { key: string; expected: string; value: string }[],
+) { return kv(env).claimBatch!(writes); }
+
 type Args = Record<string, any>;
+
+// Verifikasi Turnstile (dokumentasi resmi Cloudflare): token sekali
+// pakai, berlaku 5 menit, maks 2048 karakter; secret+response wajib,
+// remoteip opsional. Secret aktif = fail-closed: token kosong,
+// jawaban gagal, hostname/action tidak cocok, jaringan gagal, atau
+// timeout semuanya menolak booking sebelum kuota D1 tersentuh.
+async function verifyTurnstile(env: Env, token: string, ip: string, hostname: string): Promise<void> {
+  const secret = (env.TURNSTILE_SECRET ?? "").trim();
+  if (!secret) return;
+  const reject = () => {
+    throw new Error("Verifikasi keamanan belum lolos. Selesaikan verifikasi lalu coba lagi.");
+  };
+  if (!token || token.length > 2048) reject();
+  let result: { success?: unknown; hostname?: unknown; action?: unknown };
+  try {
+    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        secret,
+        response: token,
+        ...(ip && ip !== "tanpa-ip" ? { remoteip: ip } : {}),
+        idempotency_key: crypto.randomUUID(),
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) reject();
+    result = await res.json() as typeof result;
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Verifikasi keamanan")) throw err;
+    reject();
+  }
+  if (result!.success !== true) reject();
+  if (typeof result!.hostname === "string" && result!.hostname &&
+      result!.hostname.toLowerCase() !== hostname.toLowerCase()) reject();
+  if (typeof result!.action === "string" && result!.action && result!.action !== "booking") reject();
+}
 
 // Allowlist aksi TANPA pewarisan Object.prototype (audit black-box #1):
 // objek biasa membuat nama "constructor" lolos lookup dan mengembalikan
 // env server. Map hanya mengenal nama yang didaftarkan eksplisit di sini.
-const ACTIONS = new Map<string, (env: Env, a: Args, ip: string) => Promise<unknown>>(Object.entries({
+const ACTIONS = new Map<string, (env: Env, a: Args, ip: string, hostname: string) => Promise<unknown>>(Object.entries({
   getBootstrap: (env) => sec.getBootstrap(kv(env)),
   login: (env, a, ip) => sec.login(kv(env), a.role, String(a.pin ?? ""), ip),
   setupFirstPin: (env, a) => sec.setupFirstPin(kv(env), String(a.pin ?? "")),
@@ -254,16 +330,21 @@ const ACTIONS = new Map<string, (env: Env, a: Args, ip: string) => Promise<unkno
   sendSatusehat: (env, a) => satusehat.sendSatusehat(kv(env), String(a.token ?? ""), String(a.key ?? "")),
   sendSatusehatQueue: (env, a) => satusehat.sendSatusehatQueue(kv(env), String(a.token ?? "")),
   getClinicBookings: (env, a) => sec.getClinicBookings(kv(env), String(a.token ?? "")),
-  getPublicBooking: (env, a) => sec.getPublicBooking(kv(env), String(a.date ?? "")),
-  submitPublicBooking: (env, a) =>
-    sec.submitPublicBooking(kv(env), {
+  getPublicBooking: async (env, a) => ({
+    ...(await sec.getPublicBooking(kv(env), String(a.date ?? ""))),
+    turnstileSiteKey: (env.TURNSTILE_SITE_KEY ?? "").trim(),
+  }),
+  submitPublicBooking: async (env, a, ip, hostname) => {
+    await verifyTurnstile(env, String(a["cf-turnstile-response"] ?? a.turnstileToken ?? ""), ip, hostname);
+    return sec.submitPublicBooking(kv(env), {
       name: String(a.name ?? ""),
       phone: String(a.phone ?? ""),
       date: String(a.date ?? ""),
       time: String(a.time ?? ""),
       note: String(a.note ?? ""),
       website: String(a.website ?? ""),
-    }),
+    });
+  },
   getPublicDisplay: (env, a) => sec.getPublicDisplay(kv(env), String(a.date ?? "")),
 }));
 
@@ -364,13 +445,13 @@ async function readBodyLimited(request: Request): Promise<BodyResult> {
   return { ok: true, text: new TextDecoder().decode(bytes) };
 }
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, turnstile = false): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
-      ...SECURITY_HEADERS,
+      ...securityHeaders(turnstile),
     },
   });
 }
@@ -378,36 +459,37 @@ function json(body: unknown, status = 200): Response {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    const tsCsp = Boolean((env.TURNSTILE_SITE_KEY ?? "").trim());
     const redirect = httpsRedirect(request, url);
     if (redirect) return redirect;
     if (url.pathname === "/actions") {
-      if (request.method !== "POST") return json({ ok: false, error: "Metode tidak diizinkan." }, 405);
+      if (request.method !== "POST") return json({ ok: false, error: "Metode tidak diizinkan." }, 405, tsCsp);
       const origin = request.headers.get("origin");
-      if (origin && origin !== url.origin) return json({ ok: false, error: "Asal permintaan tidak diizinkan." }, 403);
+      if (origin && origin !== url.origin) return json({ ok: false, error: "Asal permintaan tidak diizinkan." }, 403, tsCsp);
       if (!(request.headers.get("content-type") ?? "").includes("application/json"))
-        return json({ ok: false, error: "Kiriman tidak valid." }, 415);
+        return json({ ok: false, error: "Kiriman tidak valid." }, 415, tsCsp);
       const body = await readBodyLimited(request);
       if (!body.ok)
         return json(
           { ok: false, error: body.status === 413 ? "Kiriman terlalu besar." : "Kiriman tidak valid." },
-          body.status,
+          body.status, tsCsp,
         );
       let rawPayload: unknown;
       try {
         rawPayload = JSON.parse(body.text);
       } catch {
-        return json({ ok: false, error: "Kiriman tidak valid." }, 400);
+        return json({ ok: false, error: "Kiriman tidak valid." }, 400, tsCsp);
       }
       // Badan wajib objek JSON biasa (audit black-box #2): null, array,
       // string, dan angka ditolak 400 generik, bukan error 500.
       if (!rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload))
-        return json({ ok: false, error: "Kiriman tidak valid." }, 400);
+        return json({ ok: false, error: "Kiriman tidak valid." }, 400, tsCsp);
       const payload = rawPayload as { action?: unknown; args?: unknown };
       if (payload.args !== undefined &&
           (!payload.args || typeof payload.args !== "object" || Array.isArray(payload.args)))
-        return json({ ok: false, error: "Kiriman tidak valid." }, 400);
+        return json({ ok: false, error: "Kiriman tidak valid." }, 400, tsCsp);
       const handler = typeof payload.action === "string" ? ACTIONS.get(payload.action) : undefined;
-      if (!handler) return json({ ok: false, error: "Aksi tidak dikenal." }, 404);
+      if (!handler) return json({ ok: false, error: "Aksi tidak dikenal." }, 404, tsCsp);
       const ip = request.headers.get("cf-connecting-ip") ?? "tanpa-ip";
       const action = String(payload.action);
       // Batas laju login per IP+peran, sejalan ember kunci PIN di
@@ -416,9 +498,9 @@ export default {
       const loginRole = (payload.args as Args | undefined)?.role;
       const loginBucket = loginRole === "bidan" || loginRole === "asisten" ? loginRole : "lain";
       if (action === "login" && rateLimited(`login:${ip}:${loginBucket}`, 20, 10 * 60_000))
-        return json({ ok: false, error: "Terlalu banyak percobaan masuk. Tunggu beberapa menit." }, 429);
+        return json({ ok: false, error: "Terlalu banyak percobaan masuk. Tunggu beberapa menit." }, 429, tsCsp);
       if (action === "submitPublicBooking" && rateLimited(`booking:${ip}`, 5, 10 * 60_000))
-        return json({ ok: false, error: "Terlalu banyak booking dari jaringan ini. Tunggu beberapa menit." }, 429);
+        return json({ ok: false, error: "Terlalu banyak booking dari jaringan ini. Tunggu beberapa menit." }, 429, tsCsp);
       // Batas laju aksi berat/publik lain (audit pra-deploy #6),
       // per IP per 10 menit, longgar untuk pemakaian klinik sah
       // (polling booking/display beberapa detik sekali tetap jauh
@@ -435,28 +517,28 @@ export default {
       ]);
       const limit = RATE_LIMITS.get(action);
       if (limit !== undefined && rateLimited(`${action}:${ip}`, limit, 10 * 60_000))
-        return json({ ok: false, error: "Terlalu banyak permintaan. Tunggu beberapa menit." }, 429);
+        return json({ ok: false, error: "Terlalu banyak permintaan. Tunggu beberapa menit." }, 429, tsCsp);
       if (rateLimited(`semua:${ip}`, 3000, 10 * 60_000))
-        return json({ ok: false, error: "Terlalu banyak permintaan. Tunggu beberapa menit." }, 429);
+        return json({ ok: false, error: "Terlalu banyak permintaan. Tunggu beberapa menit." }, 429, tsCsp);
       try {
-        const result = await handler(env, (payload.args ?? {}) as Args, ip);
-        return json({ ok: true, result });
+        const result = await handler(env, (payload.args ?? {}) as Args, ip, url.hostname);
+        return json({ ok: true, result }, 200, tsCsp);
       } catch (err) {
         const message = err instanceof Error ? err.message : "Terjadi kesalahan. Coba lagi.";
         // Konflik simpan bersamaan dijawab 409 dengan kode yang bisa
         // dikenali klien; penolakan lain tetap 400 seperti sebelumnya.
         if (err instanceof sec.ConflictError) {
-          return json({ ok: false, error: message, code: err.code }, 409);
+          return json({ ok: false, error: message, code: err.code }, 409, tsCsp);
         }
-        return json({ ok: false, error: message }, 400);
+        return json({ ok: false, error: message }, 400, tsCsp);
       }
     }
     // Selain /actions: aset statis aplikasi tertanam di Worker.
     if (request.method !== "GET" && request.method !== "HEAD")
-      return json({ ok: false, error: "Metode tidak diizinkan." }, 405);
+      return json({ ok: false, error: "Metode tidak diizinkan." }, 405, tsCsp);
     const path = url.pathname === "/" ? "/index.html" : url.pathname;
     const asset = Object.hasOwn(EMBEDDED, path) ? EMBEDDED[path] : undefined;
-    if (!asset) return json({ ok: false, error: "Tidak ditemukan." }, 404);
+    if (!asset) return json({ ok: false, error: "Tidak ditemukan." }, 404, tsCsp);
     const bin = atob(asset.b64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -469,7 +551,7 @@ export default {
       headers: {
         "content-type": asset.type,
         "cache-control": versioned ? "public, max-age=31536000, immutable" : "no-cache",
-        ...SECURITY_HEADERS,
+        ...securityHeaders(tsCsp),
       },
     });
   },

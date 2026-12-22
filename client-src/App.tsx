@@ -958,7 +958,7 @@ export function App() {
               const first = waiting[0];
               store.showToast(
                 waiting.length === 1
-                  ? `Booking online baru: ${first?.name ?? "pasien"} untuk ${first?.date ?? ""} jam ${first?.time ?? ""}. Tinjau di menu Antrean Harian.`
+                  ? `Booking online baru: ${first?.name ?? "pasien"} untuk ${first?.date ?? ""}${first?.time ? ` jam ${first.time}` : ""}. Tinjau di menu Antrean Harian.`
                   : `${waiting.length} booking online baru menunggu konfirmasi di menu Antrean Harian.`,
               );
             }

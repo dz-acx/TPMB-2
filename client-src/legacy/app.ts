@@ -416,7 +416,7 @@ window.TPMB_APP = (function () {
   }
 
   // Cocok sebagian kata, dan tiap kata yang diketik harus ketemu di salah
-  // satu kolom. Jadi "siti 0812" atau "aminah contoh" mempersempit,
+  // satu kolom. Jadi "siti 0812" atau "aminah pringgabaya" mempersempit,
   // bukan malah mengosongkan hasil seperti pencarian satu string utuh.
   function searchPatients(query) {
     // Pasien yang diarsipkan tidak muncul di box pencarian mana pun;
@@ -1999,7 +1999,7 @@ window.TPMB_APP = (function () {
             if (physQty !== sysQty) {
               changes.push({
                 b, sysQty, physQty, diff: physQty - sysQty,
-                note: document.querySelector(`[data-note-for="${b.id}"]`)?.value.trim() || 'Penyesuaian Stock Opname'
+                note: document.querySelector(`[data-note-for="${(globalThis.CSS && CSS.escape) ? CSS.escape(String(b.id)) : String(b.id).replace(/["\\\[\]]/g, '\\$&')}"]`)?.value.trim() || 'Penyesuaian Stock Opname'
               });
             }
           });
