@@ -528,7 +528,11 @@ export default {
         // Indonesia (ditrace di security/satusehat/worker) atau
         // SendAborted; sisanya (TypeError/RangeError/D1/jaringan)
         // internal: catat server, jawab generik 500 tanpa detail.
-        const business = err instanceof Error
+        // workerd melempar error D1/SQLite sebagai Error polos:
+        // pola internal itu bukan bisnis, jangan bocor ke klien.
+        const internalPlain = err instanceof Error && err.constructor === Error
+          && /^(?:D1_|SQLITE_|Error:\s*D1_)|SQLITE_|Network connection lost|Too many subrequests/i.test(err.message);
+        const business = err instanceof Error && !internalPlain
           && (err.constructor === Error || err.name === "SendAborted");
         if (!business && !(err instanceof sec.ConflictError)) {
           console.error("actions internal error", action, err);

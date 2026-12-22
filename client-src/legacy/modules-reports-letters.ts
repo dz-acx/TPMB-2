@@ -475,7 +475,7 @@
       // Cetak pertama mencatat register; cetak ulang tidak mengganda.
       // Tunggu simpan server SEBELUM cetak: gagal = batal + rollback.
       if (!existing) {
-        const before = st.letters;
+        const before = Array.isArray(st.letters) ? st.letters.slice() : undefined;
         st.letters = st.letters || [];
         st.letters.unshift({
           id: S.uid('surat'), type: selectedLetterType, number,
@@ -486,7 +486,6 @@
           ? await window.__TPMB_FLUSH_SAVE__().catch(() => false) : true;
         if (!flushed) {
           st.letters = before;
-          S.saveState();
           S.showToast('Surat belum tersimpan ke layanan, cetak dibatalkan. Periksa koneksi/sesi lalu coba lagi.', 'danger');
           return;
         }

@@ -100,6 +100,22 @@ describe("6 poin prioritas", () => {
     }), { DB } as never);
     expect(res2.status).toBe(400);
     expect(await res2.text()).toContain("Nomor HP/WhatsApp tidak valid");
+    // workerd: D1/SQLite = Error polos, tetap internal 500 generik.
+    const d1Env = { DB: { prepare() { throw new Error("D1_ERROR: SQLITE_BUSY"); } } } as never;
+    const errs2: unknown[] = [];
+    console.error = (...a: unknown[]) => { errs2.push(a); };
+    try {
+      const res3 = await worker.fetch(new Request("https://uji.local/actions", {
+        method: "POST", headers: { "content-type": "application/json", origin: "https://uji.local", "cf-connecting-ip": "10.9.0.3" },
+        body: JSON.stringify({ action: "getBootstrap", args: {} }),
+      }), d1Env);
+      expect(res3.status).toBe(500);
+      const text3 = await res3.text();
+      expect(text3).toContain("Terjadi kesalahan di layanan. Coba lagi sebentar.");
+      expect(text3).not.toContain("D1_ERROR");
+      expect(text3).not.toContain("SQLITE_BUSY");
+      expect(errs2.length).toBe(1);
+    } finally { console.error = orig; }
   });
 
   test("4 antrean SATUSEHAT >300 kandidat + item throw lanjut", async () => {
@@ -166,5 +182,22 @@ describe("6 poin prioritas", () => {
     expect(s).toContain("st.letters = before;");
     expect(s).toContain("cetak dibatalkan");
     expect(s.indexOf("__TPMB_FLUSH_SAVE__")).toBeLessThan(s.indexOf("S.printWithToast('surat keterangan')"));
+    // Rollback wajib salinan array, bukan referensi yang sama, dan
+    // tanpa saveState lagi sesudah simpan server gagal.
+    expect(s).toContain("const before = Array.isArray(st.letters) ? st.letters.slice() : undefined;");
+    const gagal = s.slice(s.indexOf("if (!flushed)"), s.indexOf("cetak dibatalkan"));
+    expect(gagal).toContain("st.letters = before;");
+    expect(gagal).not.toContain("S.saveState()");
+    // Perilaku persis pola itu: array non-kosong, flush false,
+    // panjang kembali persis dan surat baru benar-benar hilang.
+    const st: { letters?: { id: string }[] } = { letters: [{ id: "lama" }] };
+    const before = Array.isArray(st.letters) ? st.letters.slice() : undefined;
+    st.letters = st.letters || [];
+    st.letters.unshift({ id: "baru-gagal" });
+    const flushed = false;
+    if (!flushed) st.letters = before;
+    expect(st.letters).toHaveLength(1);
+    expect(st.letters![0].id).toBe("lama");
+    expect(st.letters!.some((l) => l.id === "baru-gagal")).toBe(false);
   });
 });
