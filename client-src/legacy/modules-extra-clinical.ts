@@ -214,15 +214,15 @@
 
             <h3 class="mt-8 mb-8 sub-head">Biometri Janin</h3>
             <div class="grid-5">
-              <div class="form-group"><label for="usg-bpd">BPD (mm)</label><input type="number" step="0.1" id="usg-bpd" placeholder="Misal: 72.5" /></div>
-              <div class="form-group"><label for="usg-hc">HC (mm)</label><input type="number" step="0.1" id="usg-hc" placeholder="Misal: 265" /></div>
-              <div class="form-group"><label for="usg-ac">AC (mm)</label><input type="number" step="0.1" id="usg-ac" placeholder="Misal: 240" /></div>
-              <div class="form-group"><label for="usg-fl">FL (mm)</label><input type="number" step="0.1" id="usg-fl" placeholder="Misal: 54" /></div>
+              <div class="form-group"><label for="usg-bpd">BPD (mm)</label><input type="number" step="0.1" id="usg-bpd" placeholder="-" /></div>
+              <div class="form-group"><label for="usg-hc">HC (mm)</label><input type="number" step="0.1" id="usg-hc" placeholder="-" /></div>
+              <div class="form-group"><label for="usg-ac">AC (mm)</label><input type="number" step="0.1" id="usg-ac" placeholder="-" /></div>
+              <div class="form-group"><label for="usg-fl">FL (mm)</label><input type="number" step="0.1" id="usg-fl" placeholder="-" /></div>
               <div class="form-group"><label for="usg-efw">EFW / TBJ (gram)</label><input type="number" id="usg-efw" placeholder="Otomatis / manual" /></div>
             </div>
 
             <div class="grid-4">
-              <div class="form-group"><label for="usg-ga">Usia Kehamilan (Versi USG) *</label><input type="text" id="usg-ga" required placeholder="Misal: 28 minggu 3 hari" /></div>
+              <div class="form-group"><label for="usg-ga">Usia Kehamilan (Versi USG) *</label><input type="text" id="usg-ga" required placeholder="-" /></div>
               <div class="form-group"><label for="usg-edd">HPL Versi USG</label><input type="date" id="usg-edd" /></div>
               <div class="form-group"><label for="usg-placenta">Letak Plasenta</label>
                 <select id="usg-placenta">
@@ -235,11 +235,11 @@
                   <option value="Plasenta Previa Totalis">Plasenta Previa Totalis</option>
                 </select>
               </div>
-              <div class="form-group"><label for="usg-sdp">Cairan Ketuban (SDP / cm)</label><input type="text" id="usg-sdp" placeholder="Misal: 4.5 cm (Cukup)" /></div>
+              <div class="form-group"><label for="usg-sdp">Cairan Ketuban (SDP / cm)</label><input type="text" id="usg-sdp" placeholder="-" /></div>
             </div>
 
             <div class="grid-2">
-              <div class="form-group"><label for="usg-djj">DJJ (x/menit)</label><input type="number" id="usg-djj" placeholder="Misal: 144" /></div>
+              <div class="form-group"><label for="usg-djj">DJJ (x/menit)</label><input type="number" id="usg-djj" placeholder="-" /></div>
               <div class="form-group"><label for="usg-conc">Kesimpulan &amp; Saran *</label><input type="text" id="usg-conc" required placeholder="Misal: Janin tunggal hidup intrauterine sesuai UK 28 mgg, ketuban cukup." /></div>
             </div>
 
@@ -571,10 +571,10 @@
                   <option value="Home Care (Kunjungan Rumah)">Home Care (Kunjungan Rumah)</option>
                 </select>
               </div>
-              <div class="form-group"><label for="wl-price">Tarif Layanan (Rp) *</label><input type="number" id="wl-price" required min="0" value="${serviceOptions[0]?.price || 100000}" /></div>
+              <div class="form-group"><label for="wl-price">Tarif Layanan (Rp) *</label><input type="number" id="wl-price" required min="0" placeholder="-" value="${serviceOptions[0]?.price || ''}" /></div>
             </div>
             <div class="grid-3">
-              <div class="form-group"><label for="wl-dur">Durasi (menit)</label><input type="number" id="wl-dur" value="45" /></div>
+              <div class="form-group"><label for="wl-dur">Durasi (menit)</label><input type="number" id="wl-dur" min="1" required value="" placeholder="-" /></div>
               <div class="form-group"><label for="wl-therapist">Terapis / Bidan</label><input type="text" id="wl-therapist" value="${esc(st.settings.bidanName || st.settings.assistantName || 'Bidan Praktik')}" /></div>
               <div class="form-group"><label for="wl-notes">Kondisi &amp; Respons Klien</label><input type="text" id="wl-notes" placeholder="Misal: Bayi tenang/nyaman, ASI lancar..." /></div>
             </div>
@@ -625,7 +625,9 @@
 
     document.getElementById('form-wellness').addEventListener('submit', (e) => {
       e.preventDefault();
-      const badWl = S.validateQtyPrice({ price: Number(priceEl.value), priceLabel: 'Harga layanan' });
+      const badWl = (!priceEl.value.trim() ? 'Harga layanan wajib diisi.' : '')
+        || (!(Number(document.getElementById('wl-dur').value) >= 1) ? 'Durasi wajib diisi, minimal 1 menit.' : '')
+        || S.validateQtyPrice({ price: Number(priceEl.value), priceLabel: 'Harga layanan' });
       if (badWl) { S.showToast(badWl, 'danger'); return; }
       const rec = {
         id: S.uid('wl'),
@@ -634,7 +636,7 @@
         serviceName: svcSel.value,
         location: document.getElementById('wl-loc').value,
         price: Number(priceEl.value || 0),
-        duration: Number(document.getElementById('wl-dur').value || 30),
+        duration: Number(document.getElementById('wl-dur').value),
         therapist: document.getElementById('wl-therapist').value.trim(),
         notes: document.getElementById('wl-notes').value.trim()
       };

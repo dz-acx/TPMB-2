@@ -27,16 +27,16 @@
               <button type="button" class="btn btn-sm btn-secondary" id="btn-copy-ttv">+ Salin ke Objective (O)</button>
             </div>
             <div class="grid-4">
-              <div class="form-group"><label for="ttv-sys">TD Sistolik (mmHg)</label><input type="number" id="ttv-sys" placeholder="120" /></div>
-              <div class="form-group"><label for="ttv-dia">TD Diastolik (mmHg)</label><input type="number" id="ttv-dia" placeholder="80" /></div>
-              <div class="form-group"><label for="ttv-hr">Nadi (x/menit)</label><input type="number" id="ttv-hr" placeholder="80" /></div>
-              <div class="form-group"><label for="ttv-rr">Laju Napas / RR (x/mnt)</label><input type="number" id="ttv-rr" placeholder="20" /></div>
-              <div class="form-group"><label for="ttv-temp">Suhu (°C)</label><input type="number" step="0.1" id="ttv-temp" placeholder="36.5" /></div>
-              <div class="form-group"><label for="ttv-spo2">SpO2 (%)</label><input type="number" id="ttv-spo2" placeholder="98" /></div>
-              <div class="form-group"><label for="ttv-bb">Berat Badan (kg)</label><input type="number" step="0.1" id="ttv-bb" placeholder="55" /></div>
-              <div class="form-group"><label for="ttv-tb">Tinggi Badan (cm)</label><input type="number" step="0.1" id="ttv-tb" placeholder="158" /></div>
+              <div class="form-group"><label for="ttv-sys">TD Sistolik (mmHg)</label><input type="number" id="ttv-sys" placeholder="-" /></div>
+              <div class="form-group"><label for="ttv-dia">TD Diastolik (mmHg)</label><input type="number" id="ttv-dia" placeholder="-" /></div>
+              <div class="form-group"><label for="ttv-hr">Nadi (x/menit)</label><input type="number" id="ttv-hr" placeholder="-" /></div>
+              <div class="form-group"><label for="ttv-rr">Laju Napas / RR (x/mnt)</label><input type="number" id="ttv-rr" placeholder="-" /></div>
+              <div class="form-group"><label for="ttv-temp">Suhu (°C)</label><input type="number" step="0.1" id="ttv-temp" placeholder="-" /></div>
+              <div class="form-group"><label for="ttv-spo2">SpO2 (%)</label><input type="number" id="ttv-spo2" placeholder="-" /></div>
+              <div class="form-group"><label for="ttv-bb">Berat Badan (kg)</label><input type="number" step="0.1" id="ttv-bb" placeholder="-" /></div>
+              <div class="form-group"><label for="ttv-tb">Tinggi Badan (cm)</label><input type="number" step="0.1" id="ttv-tb" placeholder="-" /></div>
               <div class="form-group"><label for="ttv-imt">IMT (Otomatis)</label><input class="input-readonly" type="text" id="ttv-imt" readonly placeholder="-" /></div>
-              <div class="form-group"><label for="ttv-lila">LILA (cm)</label><input type="number" step="0.1" id="ttv-lila" placeholder="24.5" /></div>
+              <div class="form-group"><label for="ttv-lila">LILA (cm)</label><input type="number" step="0.1" id="ttv-lila" placeholder="-" /></div>
               <div class="form-group">
                 <label for="ws-tariff">Layanan / Tarif Konsultasi</label>
                 <select id="ws-tariff">
@@ -102,7 +102,7 @@
               </div>
               <div class="form-group">
                 <label for="rx-qty">Jumlah</label>
-                <input type="number" id="rx-qty" min="1" value="10" />
+                <input type="number" id="rx-qty" min="1" required value="" placeholder="-" />
               </div>
               <div class="form-group u-form-foot">
                 <input type="hidden" id="rx-price" value="0" />
@@ -409,11 +409,11 @@
                 <label for="anc-hpl">HPL / Taksiran Persalinan (Naegele)</label>
                 <input class="input-readonly" type="date" id="anc-hpl" readonly />
               </div>
-              <div class="form-group"><label for="anc-td">Tekanan Darah (mmHg)</label><input type="text" id="anc-td" placeholder="120/80" /></div>
-              <div class="form-group"><label for="anc-bbtb">BB (kg) / TB (cm)</label><input type="text" id="anc-bbtb" placeholder="58 / 156" /></div>
-              <div class="form-group"><label for="anc-lila">LILA (cm)</label><input type="number" step="0.1" id="anc-lila" placeholder="24.5" /></div>
-              <div class="form-group"><label for="anc-tfu">TFU (cm)</label><input type="number" step="0.5" id="anc-tfu" placeholder="28" /></div>
-              <div class="form-group"><label for="anc-djj">DJJ (x/menit)</label><input type="number" id="anc-djj" placeholder="140" /></div>
+              <div class="form-group"><label for="anc-td">Tekanan Darah (mmHg)</label><input type="text" id="anc-td" placeholder="-" /></div>
+              <div class="form-group"><label for="anc-bbtb">BB (kg) / TB (cm)</label><input type="text" id="anc-bbtb" placeholder="-" /></div>
+              <div class="form-group"><label for="anc-lila">LILA (cm)</label><input type="number" step="0.1" id="anc-lila" placeholder="-" /></div>
+              <div class="form-group"><label for="anc-tfu">TFU (cm)</label><input type="number" step="0.5" id="anc-tfu" placeholder="-" /></div>
+              <div class="form-group"><label for="anc-djj">DJJ (x/menit)</label><input type="number" id="anc-djj" placeholder="-" /></div>
               <div class="form-group"><label for="anc-pres">Presentasi Janin</label><input type="text" id="anc-pres" placeholder="Kepala / Sungsang" /></div>
               <div class="form-group">
                 <label for="anc-tt">Status / Pemberian Imunisasi TT</label>
@@ -428,11 +428,11 @@
               </div>
               <div class="form-group">
                 <label for="anc-fe">Pemberian Tablet Tambah Darah (Fe)</label>
-                <input type="number" id="anc-fe" min="0" value="30" placeholder="Jumlah tablet" />
+                <input type="number" id="anc-fe" min="0" value="" placeholder="-" />
               </div>
               <div class="form-group">
                 <label for="anc-hb">Hb (g/dL), Lab</label>
-                <input type="number" step="0.1" id="anc-hb" placeholder="11.5" />
+                <input type="number" step="0.1" id="anc-hb" placeholder="-" />
               </div>
               <div class="form-group">
                 <label for="anc-prot">Protein Urine, Lab</label>
@@ -638,11 +638,11 @@
             </div>
             <div class="grid-4">
               <div class="form-group"><label for="pg-time">Waktu Observasi</label><input type="time" id="pg-time" value="${S.nowTime()}" /></div>
-              <div class="form-group"><label for="pg-djj">DJJ (x/menit)</label><input type="number" id="pg-djj" placeholder="140" /></div>
-              <div class="form-group"><label for="pg-kont">Kontraksi / 10 mnt</label><input type="text" id="pg-kont" placeholder="3x / 35 dtk" /></div>
-              <div class="form-group"><label for="pg-pemb">Pembukaan (cm)</label><input type="number" min="0" max="10" id="pg-pemb" placeholder="0-10" /></div>
-              <div class="form-group"><label for="pg-turun">Penurunan Kepala</label><input type="text" id="pg-turun" placeholder="3/5" /></div>
-              <div class="form-group"><label for="pg-td">TD Ibu (mmHg)</label><input type="text" id="pg-td" placeholder="120/80" /></div>
+              <div class="form-group"><label for="pg-djj">DJJ (x/menit)</label><input type="number" id="pg-djj" placeholder="-" /></div>
+              <div class="form-group"><label for="pg-kont">Kontraksi / 10 mnt</label><input type="text" id="pg-kont" placeholder="-" /></div>
+              <div class="form-group"><label for="pg-pemb">Pembukaan (cm)</label><input type="number" min="0" max="10" id="pg-pemb" placeholder="-" /></div>
+              <div class="form-group"><label for="pg-turun">Penurunan Kepala</label><input type="text" id="pg-turun" placeholder="-" /></div>
+              <div class="form-group"><label for="pg-td">TD Ibu (mmHg)</label><input type="text" id="pg-td" placeholder="-" /></div>
               <div class="form-group"><label for="pg-kala">Keterangan Kala</label>
                 <select id="pg-kala">
                   <option value="Kala I">Kala I</option>
@@ -679,9 +679,9 @@
                 </select>
               </div>
               <div class="form-group"><label for="del-bname">Nama Bayi (jika sudah ada)</label><input type="text" id="del-bname" placeholder="By. Ny. ..." /></div>
-              <div class="form-group"><label for="del-bb">Berat Lahir (gram) *</label><input type="number" id="del-bb" required placeholder="3200" /></div>
-              <div class="form-group"><label for="del-pb">Panjang Badan (cm) *</label><input type="number" step="0.5" id="del-pb" required placeholder="49" /></div>
-              <div class="form-group"><label for="del-apgar">Skor APGAR (1' / 5')</label><input type="text" id="del-apgar" placeholder="8 / 9" /></div>
+              <div class="form-group"><label for="del-bb">Berat Lahir (gram) *</label><input type="number" id="del-bb" required placeholder="-" /></div>
+              <div class="form-group"><label for="del-pb">Panjang Badan (cm) *</label><input type="number" step="0.5" id="del-pb" required placeholder="-" /></div>
+              <div class="form-group"><label for="del-apgar">Skor APGAR (1' / 5')</label><input type="text" id="del-apgar" placeholder="-" /></div>
             </div>
             <div class="checkbox-grid mt-8">
               <label class="checkbox-item"><input type="checkbox" id="del-imd" checked /> <span>Inisiasi Menyusu Dini (IMD)</span></label>
@@ -825,8 +825,8 @@
                     <option value="KF4">KF4 (29 – 42 hari)</option>
                   </select>
                 </div>
-                <div class="form-group"><label for="nf-td">Tekanan Darah Ibu (mmHg)</label><input type="text" id="nf-td" placeholder="110/70" /></div>
-                <div class="form-group"><label for="nf-temp">Suhu Tubuh Ibu (°C)</label><input type="number" step="0.1" id="nf-temp" placeholder="36.6" /></div>
+                <div class="form-group"><label for="nf-td">Tekanan Darah Ibu (mmHg)</label><input type="text" id="nf-td" placeholder="-" /></div>
+                <div class="form-group"><label for="nf-temp">Suhu Tubuh Ibu (°C)</label><input type="number" step="0.1" id="nf-temp" placeholder="-" /></div>
                 <div class="form-group"><label for="nf-tfu">Involusi Uterus / TFU</label><input type="text" id="nf-tfu" placeholder="2 jari bawah pusat / tidak teraba" /></div>
                 <div class="form-group"><label for="nf-lochea">Kondisi Lochea</label>
                   <select id="nf-lochea">
@@ -858,9 +858,9 @@
               <div class="card-header"><h2 class="card-title">Pemeriksaan Bayi Baru Lahir / Neonatus (BBL)</h2></div>
               <div class="grid-2">
                 <div class="form-group"><label for="bbl-name">Nama Bayi</label><input type="text" id="bbl-name" placeholder="By. Ny. ..." /></div>
-                <div class="form-group"><label for="bbl-bb">Berat Badan Bayi (gram)</label><input type="number" id="bbl-bb" placeholder="3200" /></div>
-                <div class="form-group"><label for="bbl-pb">Panjang Badan Bayi (cm)</label><input type="number" step="0.5" id="bbl-pb" placeholder="49" /></div>
-                <div class="form-group"><label for="bbl-temp">Suhu Tubuh Bayi (°C)</label><input type="number" step="0.1" id="bbl-temp" placeholder="36.7" /></div>
+                <div class="form-group"><label for="bbl-bb">Berat Badan Bayi (gram)</label><input type="number" id="bbl-bb" placeholder="-" /></div>
+                <div class="form-group"><label for="bbl-pb">Panjang Badan Bayi (cm)</label><input type="number" step="0.5" id="bbl-pb" placeholder="-" /></div>
+                <div class="form-group"><label for="bbl-temp">Suhu Tubuh Bayi (°C)</label><input type="number" step="0.1" id="bbl-temp" placeholder="-" /></div>
                 <div class="form-group"><label for="bbl-cord">Kondisi Tali Pusat</label>
                   <select id="bbl-cord">
                     <option value="Bersih, kering">Bersih, kering</option>

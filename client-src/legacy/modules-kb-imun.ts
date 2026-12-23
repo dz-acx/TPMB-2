@@ -56,8 +56,8 @@
                   ${Object.keys(PROTECTION_DAYS).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('')}
                 </select>
               </div>
-              <div class="form-group"><label for="kb-td">TD Ibu (mmHg)</label><input type="text" id="kb-td" placeholder="120/80" /></div>
-              <div class="form-group"><label for="kb-bb">Berat Badan (kg)</label><input type="number" step="0.1" id="kb-bb" placeholder="55" /></div>
+              <div class="form-group"><label for="kb-td">TD Ibu (mmHg)</label><input type="text" id="kb-td" placeholder="-" /></div>
+              <div class="form-group"><label for="kb-bb">Berat Badan (kg)</label><input type="number" step="0.1" id="kb-bb" placeholder="-" /></div>
               <div class="form-group"><label for="kb-prot">Masa Proteksi (Otomatis)</label><input class="input-readonly" type="text" id="kb-prot" readonly /></div>
               <div class="form-group"><label for="kb-next">Tanggal Kembali / Suntik Ulang (Otomatis)</label><input type="date" id="kb-next" /></div>
               <div class="form-group"><label for="kb-note">Catatan Klinis KB</label><input type="text" id="kb-note" placeholder="Keluhan / efek samping" /></div>
@@ -294,7 +294,7 @@
             <div class="form-group"><label for="cc-shift">Waktu</label>
               <select id="cc-shift"><option value="Pagi">Pagi</option><option value="Sore">Sore</option></select>
             </div>
-            <div class="form-group"><label for="cc-temp">Suhu (°C)</label><input type="number" step="0.1" id="cc-temp" required placeholder="4.5" /></div>
+            <div class="form-group"><label for="cc-temp">Suhu (°C)</label><input type="number" step="0.1" id="cc-temp" required placeholder="-" /></div>
             <div class="form-group u-form-foot">
               <button type="submit" class="btn btn-secondary u-full">+ Catat Suhu</button>
             </div>
@@ -333,8 +333,8 @@
                   </select>
                 </div>
                 <div class="form-group"><label for="zs-age">Usia (bulan)</label><input type="number" id="zs-age" min="0" max="60" value="${S.calcAgeMonths(patient.dob)}" /></div>
-                <div class="form-group"><label for="zs-bb">Berat Badan (kg)</label><input type="number" step="0.1" id="zs-bb" required placeholder="8.5" /></div>
-                <div class="form-group"><label for="zs-tb">TB / PB (cm)</label><input type="number" step="0.1" id="zs-tb" required placeholder="72" /></div>
+                <div class="form-group"><label for="zs-bb">Berat Badan (kg)</label><input type="number" step="0.1" id="zs-bb" required placeholder="-" /></div>
+                <div class="form-group"><label for="zs-tb">TB / PB (cm)</label><input type="number" step="0.1" id="zs-tb" required placeholder="-" /></div>
               </div>
               <div id="zs-output" class="alert alert-info">Masukkan BB dan TB untuk melihat Z-Score BB/U, TB/U (Stunting), dan BB/TB.</div>
               <button type="submit" class="btn btn-primary">Simpan Hasil Z-Score</button>

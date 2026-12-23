@@ -789,7 +789,7 @@ window.TPMB_TAHAP4 = (function () {
             </div>
             <div class="form-group">
               <label for="bp-amt">Nominal Klaim (Rp) *</label>
-              <input type="number" id="bp-amt" required min="0" ${S.isBidan() ? '' : 'max="2000000"'} value="50000" />
+              <input type="number" id="bp-amt" required min="0" ${S.isBidan() ? '' : 'max="2000000"'} value="" placeholder="-" />
             </div>
             <div class="form-group">
               <label for="bp-sep">No. Kartu BPJS / SEP</label>
@@ -1140,6 +1140,7 @@ window.TPMB_TAHAP4 = (function () {
       e.preventDefault();
       const patId = document.getElementById('bp-pat').value;
       const p = S.getPatient(patId);
+      if (!document.getElementById('bp-amt').value.trim()) { S.showToast('Nominal klaim wajib diisi.', 'danger'); return; }
       const bpAmount = Number(document.getElementById('bp-amt').value);
       const badBp = S.validateQtyPrice({ price: bpAmount, priceLabel: 'Nominal klaim' });
       if (badBp) { S.showToast(badBp, 'danger'); return; }

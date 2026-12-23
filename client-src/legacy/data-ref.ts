@@ -486,10 +486,10 @@ window.TPMB_REF = (function () {
   ];
 
   const LAB_TESTS = [
-    { id: 'hb', name: 'Hemoglobin (Hb)', unit: 'g/dL', ref: '>= 11.0 g/dL (Ibu hamil) / 12.0–16.0 g/dL', type: 'number', placeholder: 'Misal: 11.8' },
+    { id: 'hb', name: 'Hemoglobin (Hb)', unit: 'g/dL', ref: '>= 11.0 g/dL (Ibu hamil) / 12.0–16.0 g/dL', type: 'number', placeholder: '-' },
     { id: 'goldar', name: 'Golongan Darah', unit: '', ref: 'A / B / AB / O (Rhesus +/-)', type: 'select', options: ['A (+)', 'A (-)', 'B (+)', 'B (-)', 'AB (+)', 'AB (-)', 'O (+)', 'O (-)'] },
     { id: 'protein_urine', name: 'Protein Urine', unit: '', ref: 'Negatif', type: 'select', options: ['Negatif', '+1 (Positif 1)', '+2 (Positif 2)', '+3 (Positif 3)', '+4 (Positif 4)'] },
-    { id: 'gds', name: 'Gula Darah Sewaktu (GDS)', unit: 'mg/dL', ref: '< 140 mg/dL (Normal)', type: 'number', placeholder: 'Misal: 105' },
+    { id: 'gds', name: 'Gula Darah Sewaktu (GDS)', unit: 'mg/dL', ref: '< 140 mg/dL (Normal)', type: 'number', placeholder: '-' },
     { id: 'hbsag', name: 'HBsAg', unit: '', ref: 'Non-Reaktif', type: 'select', options: ['Non-Reaktif', 'Reaktif'] },
     { id: 'sifilis', name: 'Sifilis', unit: '', ref: 'Non-Reaktif', type: 'select', options: ['Non-Reaktif', 'Reaktif'] },
     { id: 'hiv', name: 'HIV', unit: '', ref: 'Non-Reaktif', type: 'select', options: ['Non-Reaktif', 'Reaktif'] },

@@ -127,7 +127,7 @@
               <option value="Tes Kehamilan (Plano)">Tes Kehamilan (Plano)</option>
             </select>
           </div>
-          <div class="form-group"><label for="ql-res">Hasil *</label><input type="text" id="ql-res" required placeholder="Misal: 11.8 g/dL / Non-Reaktif" /></div>
+          <div class="form-group"><label for="ql-res">Hasil *</label><input type="text" id="ql-res" required placeholder="-" /></div>
           <div class="form-group"><button type="submit" class="btn btn-secondary">+ Simpan Hasil Lab</button></div>
         </form>
       </div>

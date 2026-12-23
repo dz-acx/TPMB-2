@@ -1691,7 +1691,7 @@ window.TPMB_APP = (function () {
             </div>
             <div class="form-group">
               <label for="b-qty">Jumlah Stok *</label>
-              <input type="number" id="b-qty" min="0" required value="10" />
+              <input type="number" id="b-qty" min="0" required value="" placeholder="-" />
             </div>
             <div class="form-group">
               <label for="b-unit">Bentuk Sediaan / Satuan</label>
@@ -1701,11 +1701,11 @@ window.TPMB_APP = (function () {
             </div>
             <div class="form-group">
               <label for="b-price">Harga Jual (Rp) * <span class="text-muted">(otomatis dari katalog, bisa diubah)</span></label>
-              <input type="number" id="b-price" min="0" required value="5000" />
+              <input type="number" id="b-price" min="0" required value="" placeholder="-" />
             </div>
             <div class="form-group">
               <label for="b-min">Stok Minimum Peringatan</label>
-              <input type="number" id="b-min" min="0" value="5" />
+              <input type="number" id="b-min" min="0" value="" placeholder="-" />
             </div>
             <div class="form-group u-form-foot">
               <button type="submit" class="btn btn-primary u-full">+ Simpan Batch</button>
@@ -1917,8 +1917,9 @@ window.TPMB_APP = (function () {
         const priceVal = Number(document.getElementById('b-price').value || 0);
         const catVal = document.getElementById('b-cat').value;
         const expiryVal = document.getElementById('b-exp').value;
-        const minVal = Number(document.getElementById('b-min').value || 5);
-        const invalidBatch = S.validateQtyPrice({ qty, price: priceVal, qtyLabel: 'Jumlah stok', priceLabel: 'Harga jual' })
+        const minVal = Number(document.getElementById('b-min').value || 0);
+        const invalidBatch = (!document.getElementById('b-price').value.trim() ? 'Harga jual wajib diisi.' : '')
+          || S.validateQtyPrice({ qty, price: priceVal, qtyLabel: 'Jumlah stok', priceLabel: 'Harga jual' })
           || (minVal < 0 ? 'Stok minimum tidak boleh negatif.' : '')
           || (!expiryVal ? 'Tanggal kedaluwarsa wajib diisi, FEFO tidak bisa bekerja tanpanya.' : '');
         if (invalidBatch) { S.showToast(invalidBatch, 'danger'); return; }
@@ -2247,7 +2248,7 @@ window.TPMB_APP = (function () {
           <div class="grid-4">
             <div class="form-group">
               <label for="inv-qty">Jumlah (Qty)</label>
-              <input type="number" id="inv-qty" min="1" value="1" />
+              <input type="number" id="inv-qty" min="1" required value="" placeholder="-" />
             </div>
             <div class="form-group">
               <label for="inv-price">Harga Satuan (Rp) * <span class="text-muted">(otomatis dari Data Induk)</span></label>
@@ -2927,7 +2928,7 @@ window.TPMB_APP = (function () {
           </div>
           <div class="form-group">
             <label for="t-price">Tarif (Rp)</label>
-            <input type="number" id="t-price" required min="0" value="${editingTariff ? (Number(editingTariff.price) || 0) : 50000}" />
+            <input type="number" id="t-price" required min="0" placeholder="-" value="${editingTariff ? (Number(editingTariff.price) || 0) : ''}" />
           </div>
           <div class="form-group u-form-foot">
             <button type="submit" class="btn ${editingTariff ? 'btn-primary' : 'btn-secondary'} u-flex-1">${editingTariff ? 'Simpan Perubahan Tarif' : '+ Tambah Tarif'}</button>
@@ -2969,7 +2970,7 @@ window.TPMB_APP = (function () {
           </div>
           <div class="form-group">
             <label for="dc-price">Harga Jual Default (Rp)</label>
-            <input type="number" id="dc-price" required min="0" value="${editingDrug ? (Number(editingDrug.defaultPrice) || 0) : 5000}" />
+            <input type="number" id="dc-price" required min="0" placeholder="-" value="${editingDrug ? (Number(editingDrug.defaultPrice) || 0) : ''}" />
           </div>
           <div class="form-group u-form-foot">
             <button type="submit" class="btn ${editingDrug ? 'btn-primary' : 'btn-secondary'} u-flex-1">${editingDrug ? 'Simpan Perubahan Obat' : '+ Tambah Obat ke Katalog'}</button>
@@ -3159,7 +3160,7 @@ window.TPMB_APP = (function () {
       const name = document.getElementById('t-name').value.trim();
       const price = Number(document.getElementById('t-price').value);
       const cat = document.getElementById('t-cat').value;
-      const badTariff = S.validateQtyPrice({ price, priceLabel: 'Tarif' });
+      const badTariff = (!document.getElementById('t-price').value.trim() ? 'Tarif wajib diisi.' : '') || S.validateQtyPrice({ price, priceLabel: 'Tarif' });
       if (badTariff) { S.showToast(badTariff, 'danger'); return; }
       if (editingTariffId) {
         const t = set.tariffs.find((x) => x.id === editingTariffId);
@@ -3184,7 +3185,7 @@ window.TPMB_APP = (function () {
         const formVal = document.getElementById('dc-form').value;
         const catVal = document.getElementById('dc-cat').value;
         const priceVal = Number(document.getElementById('dc-price').value);
-        const badDrug = S.validateQtyPrice({ price: priceVal, priceLabel: 'Harga jual default' });
+        const badDrug = (!document.getElementById('dc-price').value.trim() ? 'Harga jual default wajib diisi.' : '') || S.validateQtyPrice({ price: priceVal, priceLabel: 'Harga jual default' });
         if (badDrug) { S.showToast(badDrug, 'danger'); return; }
         if (!Array.isArray(set.drugCatalog)) set.drugCatalog = [];
         if (editingDrugId) {
@@ -3493,7 +3494,7 @@ window.TPMB_APP = (function () {
         <div class="grid-3">
           <div class="form-group"><label for="qa-form">Bentuk Sediaan / Satuan</label><select id="qa-form">${forms.map((f) => `<option value="${f}">${f}</option>`).join('')}</select></div>
           <div class="form-group"><label for="qa-cat">Kategori</label><select id="qa-cat"><option value="Obat">Obat</option><option value="Vitamin/Suplemen">Vitamin / Suplemen</option><option value="Vaksin">Vaksin</option><option value="Alkon KB">Alkon KB</option></select></div>
-          <div class="form-group"><label for="qa-price">Harga Jual Default (Rp)</label><input type="number" id="qa-price" min="0" value="5000" /></div>
+          <div class="form-group"><label for="qa-price">Harga Jual Default (Rp)</label><input type="number" id="qa-price" min="0" required value="" placeholder="-" /></div>
         </div>
         <div class="flex gap-8 u-actions-end">
           <button type="button" class="btn btn-secondary" data-tpmb-act="closeModal">Batal</button>
@@ -3504,7 +3505,7 @@ window.TPMB_APP = (function () {
     document.getElementById('form-quick-drug').addEventListener('submit', (e) => {
       e.preventDefault();
       const qaPrice = Number(document.getElementById('qa-price').value);
-      const badQa = S.validateQtyPrice({ price: qaPrice, priceLabel: 'Harga jual default' });
+      const badQa = (!document.getElementById('qa-price').value.trim() ? 'Harga jual default wajib diisi.' : '') || S.validateQtyPrice({ price: qaPrice, priceLabel: 'Harga jual default' });
       if (badQa) { S.showToast(badQa, 'danger'); return; }
       const entry = S.ensureDrugInCatalog({
         name: document.getElementById('qa-name').value.trim(),
