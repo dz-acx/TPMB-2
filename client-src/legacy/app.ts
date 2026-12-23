@@ -17,6 +17,7 @@ window.TPMB_APP = (function () {
     beranda: 'Beranda Operasional',
     antrean: 'Antrean Harian',
     pasien: 'Data Pasien & Rekam Medis',
+    riwayat_pasien: 'Riwayat Pasien',
     workstation: 'Workstation Pemeriksaan Terpadu (SOAP)',
     anc: 'ANC Terpadu (10T, K1–K6 & KSPR)',
     persalinan: 'Persalinan & Partograf (Kala I–IV + BBL)',
@@ -1528,6 +1529,7 @@ window.TPMB_APP = (function () {
                   <td>NIK: ${escapeHtml(p.nik || '-')}<br/>HP: ${escapeHtml(p.phone || '-')}</td>
                   <td>${p.allergies ? `<span class="badge badge-danger">${escapeHtml(p.allergies)}</span>` : '<span class="text-muted">-</span>'}</td>
                   <td class="flex gap-8 flex-wrap">
+                    <button class="btn btn-sm btn-secondary" data-tpmb-act="openPatientHistory" data-tpmb-a1="${escapeHtml(p.id)}">Riwayat</button>
                     <button class="btn btn-sm btn-primary" data-tpmb-act="navigate" data-tpmb-a1="workstation" data-tpmb-a2="${escapeHtml(p.id)}">SOAP</button>
                     <button class="btn btn-sm btn-secondary" data-tpmb-act="navigate" data-tpmb-a1="anc" data-tpmb-a2="${escapeHtml(p.id)}">ANC</button>
                     <button class="btn btn-sm btn-secondary" data-tpmb-act="navigate" data-tpmb-a1="kb" data-tpmb-a2="${escapeHtml(p.id)}">KB</button>
@@ -1644,6 +1646,364 @@ window.TPMB_APP = (function () {
     S.showToast(`Pasien ${pat.name} aktif lagi.`, 'success');
     renderCurrent();
   }
+
+  // ==================== 3b. RIWAYAT PASIEN ====================
+  // Satu halaman semua kunjungan pasien dari semua menu (23 Des 2026,
+  // permintaan pemilik). Hanya membaca data tersimpan: tidak ada skema,
+  // logika simpan, atau data baru. Pasien arsip tetap bisa dilihat,
+  // Asisten bisa melihat sama seperti menu klinis lain.
+  let historyPatientId = '';
+  let historyFilter = 'semua';
+  let expandedHistoryKey = '';
+
+  const HISTORY_FILTERS = [
+    ['semua', 'Semua'], ['anc', 'ANC'], ['soap', 'SOAP'], ['kb', 'KB'],
+    ['imunisasi', 'Imunisasi'], ['lab', 'Lab'], ['kasir', 'Kasir'],
+    ['persalinan', 'Persalinan'], ['nifas', 'Nifas & BBL'], ['usg', 'USG'],
+    ['iva', 'IVA & SADANIS'], ['wellness', 'Baby Spa']
+  ];
+  const HISTORY_ALWAYS = ['semua', 'anc', 'soap', 'kb', 'imunisasi', 'lab', 'kasir'];
+
+  // Tanggal kalender apa adanya (YYYY-MM-DD = tanggal WITA saat dicatat),
+  // diurai per bagian supaya tidak bergeser mengikuti zona waktu perangkat.
+  function historyDateID(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+    if (!m) return '-';
+    const bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    const bln = bulan[Number(m[2]) - 1];
+    if (!bln || Number(m[3]) < 1 || Number(m[3]) > 31) return '-';
+    return `${m[3]} ${bln} ${m[1]}`;
+  }
+
+  function histParts(parts) {
+    return parts.filter((x) => x !== '' && x !== null && x !== undefined && x !== '-').join(' · ');
+  }
+  function histVal(label, value, suffix) {
+    if ((typeof value !== 'string' && typeof value !== 'number') || value === '' || value === '-') return '';
+    return `${label} ${value}${suffix || ''}`;
+  }
+  function histIcd(list) {
+    const rows = Array.isArray(list) ? list : [];
+    return rows.map((c) => c && c.code).filter(Boolean).join(', ');
+  }
+  function histDetail(pairs) {
+    // Nilai rusak berbentuk objek tidak ditampilkan sebagai
+    // "[object Object]"; array sederhana digabung koma.
+    return pairs
+      .map(([k, v]) => [k, Array.isArray(v) ? v.filter((x) => typeof x === 'string' || typeof x === 'number').join(', ') : v])
+      .filter(([, v]) => (typeof v === 'string' || typeof v === 'number') && v !== '' && v !== '-');
+  }
+
+  // Agregasi murni dari state: satu entri per catatan tersimpan milik
+  // pasien ini, urut terbaru. Teks mentah di sini, escape saat render.
+  function collectPatientHistory(st, patientId) {
+    const out = [];
+    const add = (type, label, tab, r, title, summary, detail) => {
+      out.push({
+        key: `${type}:${r.id || ''}:${out.length}`, type, label, tab,
+        date: String(r.date || ''), time: String(r.time || ''),
+        title, summary: summary || '-', detail: histDetail(detail || [])
+      });
+    };
+    const mine = (list) => (Array.isArray(list) ? list : []).filter((r) => r && r.patientId === patientId);
+
+    mine(st.ancRecords).forEach((r) => add('anc', 'ANC', 'anc', r,
+      `ANC ${r.visitLabel || ''}`.trim(),
+      histParts([histVal('TD', r.td), histVal('DJJ', r.djj), histVal('TFU', r.tfu, ' cm'),
+        Number(r.fe) > 0 ? `Fe ${r.fe} tablet` : '', histVal('KSPR', r.ksprGroup)]),
+      [['Tanggal', historyDateID(r.date)], ['Jam', r.time], ['Kunjungan', r.visitLabel],
+       ['GPA', r.gpa], ['HPHT', historyDateID(r.hpht)], ['HPL', historyDateID(r.hpl)],
+       ['Usia kehamilan', r.ukWeeks ? `${r.ukWeeks} minggu` : ''], ['TD', r.td],
+       ['BB/TB', r.bbtb], ['LILA', r.lila], ['TFU', r.tfu], ['DJJ', r.djj],
+       ['Presentasi', r.presentasi], ['TT', r.tt], ['Tablet Fe', r.fe],
+       ['Hb', r.hb], ['Protein urine', r.proteinUrine],
+       ['Skor KSPR', r.ksprScore], ['Kelompok risiko', r.ksprGroup],
+       ['ICD-10', histIcd(r.icd10)], ['Kontrol berikutnya', historyDateID(r.nextVisitDate)],
+       ['Catatan', r.note]]));
+
+    mine(st.visits).forEach((r) => {
+      const ttv = r.ttv || {};
+      const rx = (Array.isArray(r.rxItems) ? r.rxItems : [])
+        .map((x) => x ? histParts([x.name, x.qty ? `${x.qty}` : '', x.dose]) : '').join('; ');
+      add('soap', 'SOAP', 'workstation', r,
+        histParts(['SOAP', r.subjective]) || 'SOAP',
+        histParts([histIcd(r.icd10) ? `Diagnosis ${histIcd(r.icd10)}` : '', rx,
+          ttv.sys && ttv.dia ? `TD ${ttv.sys}/${ttv.dia}` : '']),
+        [['Tanggal', historyDateID(r.date)], ['Jam', r.time], ['Keluhan (S)', r.subjective],
+         ['Pemeriksaan (O)', r.objective], ['Diagnosis (A)', r.assessment],
+         ['ICD-10', histIcd(r.icd10)], ['Rencana (P)', r.plan],
+         ['TD', ttv.sys && ttv.dia ? `${ttv.sys}/${ttv.dia} mmHg` : ''],
+         ['Nadi', ttv.hr], ['RR', ttv.rr], ['Suhu', ttv.temp], ['SpO2', ttv.spo2],
+         ['BB', ttv.bb], ['TB', ttv.tb], ['IMT', ttv.imt], ['LILA', ttv.lila],
+         ['Resep', rx], ['Resep luar', r.isExternalRx ? 'Ya' : '']]);
+    });
+
+    mine(st.kbRecords).forEach((r) => add('kb', 'KB', 'kb', r,
+      histParts([`KB ${r.method || ''}`.trim(), r.actionType]),
+      histParts([r.nextVisitDate ? `Kembali ${historyDateID(r.nextVisitDate)}` : '',
+        histVal('TD', r.td), r.mecCategory !== undefined && r.mecCategory !== '' ? `WHO MEC ${r.mecCategory}` : '']),
+      [['Tanggal', historyDateID(r.date)], ['Jam', r.time], ['Metode', r.method],
+       ['Tindakan', r.actionType], ['Status akseptor', r.acceptorStatus],
+       ['TD', r.td], ['BB', r.bb], ['Masa proteksi', r.protectionLabel],
+       ['WHO MEC', r.mecCategory], ['Alasan kategori 3', r.mecOverrideReason],
+       ['ICD-10', histIcd(r.icd10)], ['Kembali', historyDateID(r.nextVisitDate)],
+       ['Catatan', r.note]]));
+
+    mine(st.immunizations).forEach((r) => {
+      const vac = (Array.isArray(r.vaccines) ? r.vaccines : [])
+        .map((v) => v ? histParts([v.name, v.batch ? `batch ${v.batch}` : '']) : '').join('; ');
+      add('imunisasi', 'Imunisasi', 'imunisasi', r,
+        histParts(['Imunisasi', vac]),
+        histParts([r.nextVisitDate ? `Kembali ${historyDateID(r.nextVisitDate)}` : '', r.note]),
+        [['Tanggal', historyDateID(r.date)], ['Jam', r.time], ['Vaksin', vac],
+         ['ICD-10', histIcd(r.icd10)], ['Kembali', historyDateID(r.nextVisitDate)],
+         ['Catatan', r.note]]);
+    });
+    mine(st.stuntingRecords).forEach((r) => add('imunisasi', 'Imunisasi', 'imunisasi', r,
+      'Stunting (Z-Score)',
+      histParts([histVal('BB', r.bb, ' kg'), histVal('TB', r.tb, ' cm'),
+        r.statusTBU ? `TB/U ${r.statusTBU}` : '']),
+      [['Tanggal', historyDateID(r.date)], ['Umur', r.ageMonths !== undefined ? `${r.ageMonths} bulan` : ''],
+       ['BB', r.bb], ['TB', r.tb], ['Z BB/U', r.zBBU], ['Status BB/U', r.statusBBU],
+       ['Z TB/U', r.zTBU], ['Status TB/U', r.statusTBU], ['Z BB/TB', r.zBBTB],
+       ['Status BB/TB', r.statusBBTB]]));
+    mine(st.kpspRecords).forEach((r) => add('imunisasi', 'Imunisasi', 'imunisasi', r,
+      'Skrining KPSP',
+      histParts([r.score !== undefined ? `Skor Ya ${r.score}/10` : '', r.status]),
+      [['Tanggal', historyDateID(r.date)],
+       ['Kelompok umur', r.ageGroup !== undefined ? `${r.ageGroup} bulan` : ''],
+       ['Skor Ya', r.score], ['Kesimpulan', r.status]]));
+    mine(st.kipiRecords).forEach((r) => add('imunisasi', 'Imunisasi', 'imunisasi', r,
+      histParts(['KIPI', r.vaccine]),
+      histParts([r.symptoms, r.action]),
+      [['Tanggal', historyDateID(r.date)], ['Vaksin', r.vaccine],
+       ['Gejala', r.symptoms], ['Tindakan', r.action]]));
+
+    mine(st.labRecords).forEach((r) => add('lab', 'Lab', 'lab', r,
+      histParts(['Lab', r.testName]),
+      histParts([histVal('Hasil', r.result, r.unit ? ` ${r.unit}` : ''), r.flag]),
+      [['Tanggal', historyDateID(r.date)], ['Tes', r.testName], ['Hasil', r.result],
+       ['Satuan', r.unit], ['Nilai rujukan', r.refValue], ['Penanda', r.flag],
+       ['Pemeriksa', r.examiner], ['Catatan', r.notes]]));
+
+    mine(st.invoices).forEach((r) => {
+      const items = (Array.isArray(r.items) ? r.items : [])
+        .map((x) => x ? histParts([x.name, Number(x.qty) > 1 ? `x${x.qty}` : '']) : '').join('; ');
+      const status = r.status === 'lunas' ? 'Lunas' : 'Belum lunas';
+      add('kasir', 'Kasir', 'kasir', r,
+        `Kasir — ${status}`,
+        histParts([items, S.formatRupiah(r.total)]),
+        [['Tanggal', historyDateID(r.date)], ['No. tagihan', r.invoiceNo],
+         ['Sumber', r.sourceLabel], ['Item', items], ['Total', S.formatRupiah(r.total)],
+         ['Terbayar', Number(r.paidAmount) > 0 ? S.formatRupiah(r.paidAmount) : ''],
+         ['Metode', r.method], ['Status', status]]);
+    });
+
+    mine(st.deliveries).forEach((r) => add('persalinan', 'Persalinan', 'persalinan', r,
+      histParts(['Persalinan', r.deliveryType]),
+      histParts([r.babySex ? `Bayi ${r.babySex}` : '', histVal('BB', r.bb, ' gram'),
+        histVal('PB', r.pb, ' cm'), histVal('APGAR', r.apgar)]),
+      [['Tanggal', historyDateID(r.date)], ['Jam', r.time], ['Jenis persalinan', r.deliveryType],
+       ['Jenis kelamin bayi', r.babySex], ['Nama bayi', r.babyName],
+       ['BB bayi', r.bb], ['PB bayi', r.pb], ['APGAR', r.apgar],
+       ['IMD', r.imd ? 'Ya' : ''], ['Vitamin K1', r.vitK1 ? 'Ya' : ''],
+       ['HB0', r.hb0 ? 'Ya' : ''], ['ICD-10', histIcd(r.icd10)], ['Catatan', r.note]]));
+
+    mine(st.nifasRecords).forEach((r) => {
+      const bbl = r.bbl || {};
+      add('nifas', 'Nifas & BBL', 'nifas', r,
+        histParts(['Nifas', r.stage]),
+        histParts([histVal('TD', r.td), histVal('Suhu ibu', r.temp, '°C'),
+          bbl.bb ? `BB bayi ${bbl.bb} gram` : '']),
+        [['Tanggal', historyDateID(r.date)], ['Jam', r.time], ['Tahap', r.stage],
+         ['TD ibu', r.td], ['Suhu ibu', r.temp], ['TFU', r.tfu], ['Lochea', r.lochea],
+         ['Perineum', r.perineum], ['ASI', r.asi], ['Vitamin A', r.vitA ? 'Ya' : ''],
+         ['Nama bayi', bbl.name], ['BB bayi', bbl.bb], ['PB bayi', bbl.pb],
+         ['Suhu bayi', bbl.temp], ['Tali pusat', bbl.cord], ['Ikterus', bbl.ikterus],
+         ['Menyusu', bbl.menyusu], ['ICD-10', histIcd(r.icd10)], ['Catatan', r.note]]);
+    });
+
+    mine(st.usgRecords).forEach((r) => add('usg', 'USG', 'usg', r,
+      'USG Kebidanan',
+      histParts([histVal('UK', r.gaUsg), histVal('EFW', r.efw, ' gram'), histVal('DJJ', r.djj)]),
+      [['Tanggal', historyDateID(r.date)], ['Pemeriksa', r.examiner],
+       ['Jumlah janin', r.fetusCount], ['Presentasi', r.presentation],
+       ['BPD', r.bpd], ['HC', r.hc], ['AC', r.ac], ['FL', r.fl], ['EFW', r.efw],
+       ['UK USG', r.gaUsg], ['HPL USG', historyDateID(r.eddUsg)],
+       ['Plasenta', r.placenta], ['Cairan ketuban', r.sdp], ['DJJ', r.djj],
+       ['Kesimpulan', r.conclusion]]));
+
+    mine(st.ivaRecords).forEach((r) => add('iva', 'IVA & SADANIS', 'iva_sadanis', r,
+      'IVA Test',
+      histParts([r.result, r.action]),
+      [['Tanggal', historyDateID(r.date)], ['Hasil', r.result], ['Detail lesi', r.lesion],
+       ['Kelayakan krioterapi', r.cryoEligibility], ['Tindakan', r.action],
+       ['Catatan', r.notes]]));
+    mine(st.sadanisRecords).forEach((r) => add('iva', 'IVA & SADANIS', 'iva_sadanis', r,
+      'SADANIS',
+      histParts([r.result, r.finding]),
+      [['Tanggal', historyDateID(r.date)], ['Hasil', r.result], ['Temuan', r.finding],
+       ['Edukasi SADARI', r.sadariEducated ? 'Ya' : ''], ['Rencana', r.plan]]));
+
+    mine(st.wellnessRecords).forEach((r) => add('wellness', 'Baby Spa', 'wellness', r,
+      histParts(['Baby Spa & Home Care', r.serviceName]),
+      histParts([r.location, Number(r.duration) > 0 ? `${r.duration} menit` : '',
+        S.formatRupiah(r.price)]),
+      [['Tanggal', historyDateID(r.date)], ['Layanan', r.serviceName],
+       ['Lokasi', r.location], ['Durasi', r.duration], ['Terapis', r.therapist],
+       ['Tarif', S.formatRupiah(r.price)], ['Catatan', r.notes]]));
+
+    // Tanggal mustahil (2026-13-45, 31 Feb) dan tanggal rusak urut
+    // paling bawah; jam lama tanpa nol depan (9:00) tetap urut benar.
+    const sortKey = (e) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(e.date);
+      if (!m) return '';
+      const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+      return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3]
+        ? `${m[1]}-${m[2]}-${m[3]}` : '';
+    };
+    const timeKey = (e) => {
+      const m = /^(\d{1,2}):(\d{2})/.exec(e.time);
+      return m ? `${m[1].padStart(2, '0')}:${m[2]}` : '';
+    };
+    out.sort((a, b) => sortKey(b).localeCompare(sortKey(a)) || timeKey(b).localeCompare(timeKey(a)));
+    return out;
+  }
+
+  function openPatientHistory(id) {
+    historyPatientId = id || '';
+    historyFilter = 'semua';
+    expandedHistoryKey = '';
+    navigate('riwayat_pasien', historyPatientId);
+  }
+  function setHistoryFilter(filter) {
+    historyFilter = filter || 'semua';
+    expandedHistoryKey = '';
+    renderCurrent();
+  }
+  function toggleHistoryEntry(key) {
+    expandedHistoryKey = expandedHistoryKey === key ? '' : key;
+    renderCurrent();
+  }
+
+  function historyAgeText(patient) {
+    if (!patient.dob) return '-';
+    const years = S.calcAgeYears(patient.dob);
+    if (years === '' || years === undefined) return '-';
+    if (Number(years) >= 1) return `${years} tahun`;
+    return `${S.calcAgeMonths(patient.dob)} bulan`;
+  }
+
+  function printPatientHistory() {
+    const st = S.getState();
+    const patient = (st.patients || []).find((p) => p.id === historyPatientId);
+    if (!patient) return;
+    const all = collectPatientHistory(st, patient.id);
+    const rows = historyFilter === 'semua' ? all : all.filter((e) => e.type === historyFilter);
+    const filterLabel = (HISTORY_FILTERS.find(([k]) => k === historyFilter) || [])[1] || 'Semua';
+    document.getElementById('print-area').innerHTML = `
+      <div class="letter-sheet">
+        ${buildKopHtml()}
+        <div class="letter-title">RIWAYAT KUNJUNGAN PASIEN</div>
+        <div class="letter-num">Dicetak: ${historyDateID(S.todayISO())} · Saringan: ${escapeHtml(filterLabel)}</div>
+        <p><strong>${escapeHtml(patient.name)}</strong> (${escapeHtml(patient.noRM || '-')}) ·
+          ${escapeHtml(historyAgeText(patient))} · HP ${escapeHtml(patient.phone || '-')} ·
+          Gol. darah ${escapeHtml(patient.bloodType || '-')} · Alergi: ${escapeHtml(patient.allergies || '-')}</p>
+        ${rows.length === 0 ? '<p>Belum ada kunjungan tercatat.</p>' : `
+          <table class="letter-table" style="width:100%;">
+            <thead><tr><th>Tanggal</th><th>Jenis</th><th>Kunjungan</th><th>Ringkasan</th></tr></thead>
+            <tbody>
+              ${rows.map((e) => `<tr>
+                <td>${escapeHtml(historyDateID(e.date))}${e.time ? `<br/>${escapeHtml(e.time)}` : ''}</td>
+                <td>${escapeHtml(e.label)}</td>
+                <td>${escapeHtml(e.title)}</td>
+                <td>${escapeHtml(e.summary)}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>`}
+        ${buildSignatureHtml(S.todayISO())}
+      </div>`;
+    S.printWithToast('riwayat pasien');
+  }
+
+  registerModule('riwayat_pasien', (el) => {
+    const st = S.getState();
+    const patient = (st.patients || []).find((p) => p.id === historyPatientId);
+    if (!patient) {
+      el.innerHTML = `
+        <div class="card">
+          <h2 class="card-title">Riwayat Pasien</h2>
+          <p class="text-muted">Pasien tidak ditemukan. Pilih pasien dari menu Data Pasien.</p>
+          <button class="btn btn-primary" data-tpmb-act="navigate" data-tpmb-a1="pasien">Kembali ke Data Pasien</button>
+        </div>`;
+      return;
+    }
+    const all = collectPatientHistory(st, patient.id);
+    const present = new Set(all.map((e) => e.type));
+    const filters = HISTORY_FILTERS.filter(([k]) => HISTORY_ALWAYS.includes(k) || present.has(k));
+    if (!filters.some(([k]) => k === historyFilter)) historyFilter = 'semua';
+    const rows = historyFilter === 'semua' ? all : all.filter((e) => e.type === historyFilter);
+
+    el.innerHTML = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${escapeHtml(patient.name)}${patient.archived ? ' <span class="badge badge-danger">Diarsipkan</span>' : ''}</h2>
+            <p class="text-muted">${escapeHtml(patient.noRM || '-')} · ${escapeHtml(historyAgeText(patient))} ·
+              ${escapeHtml(patient.phone || '-')} · Gol. darah ${escapeHtml(patient.bloodType || '-')} ·
+              Alergi: ${escapeHtml(patient.allergies || '-')}</p>
+            ${patient.archived && patient.archiveReason ? `<p class="text-muted">Alasan arsip: ${escapeHtml(patient.archiveReason)}</p>` : ''}
+          </div>
+          <div class="flex gap-8 flex-wrap">
+            <button class="btn btn-secondary" data-tpmb-act="navigate" data-tpmb-a1="pasien">Kembali</button>
+            <button class="btn btn-primary" data-tpmb-act="printPatientHistory">Cetak Riwayat</button>
+          </div>
+        </div>
+        <div class="flex gap-8 flex-wrap" role="group" aria-label="Saringan jenis kunjungan">
+          ${filters.map(([k, label]) => `
+            <button class="btn btn-sm ${historyFilter === k ? 'btn-primary' : 'btn-secondary'}"
+              data-tpmb-act="setHistoryFilter" data-tpmb-a1="${escapeHtml(k)}"
+              aria-pressed="${historyFilter === k ? 'true' : 'false'}">${escapeHtml(label)}</button>`).join('')}
+        </div>
+      </div>
+
+      ${rows.length === 0
+        ? `<div class="card"><p class="text-muted">${all.length === 0
+            ? 'Belum ada kunjungan tercatat untuk pasien ini.'
+            : 'Tidak ada kunjungan pada saringan ini.'}</p></div>`
+        : rows.map((e) => `
+          <div class="card">
+            <div class="flex gap-8 flex-wrap" style="align-items:flex-start;">
+              <div style="min-width:96px;">
+                <strong>${escapeHtml(historyDateID(e.date))}</strong>
+                ${e.time ? `<br/><span class="text-muted">${escapeHtml(e.time)}</span>` : ''}
+              </div>
+              <div style="flex:1; min-width:200px;">
+                <strong>${escapeHtml(e.title)}</strong>
+                <span class="badge badge-info">${escapeHtml(e.label)}</span>
+                <div class="text-muted">${escapeHtml(e.summary)}</div>
+              </div>
+              <button class="btn btn-sm btn-secondary" data-tpmb-act="toggleHistoryEntry"
+                data-tpmb-a1="${escapeHtml(e.key)}"
+                aria-expanded="${expandedHistoryKey === e.key ? 'true' : 'false'}">
+                ${expandedHistoryKey === e.key ? 'Tutup Detail' : 'Detail'}</button>
+            </div>
+            ${expandedHistoryKey === e.key ? `
+              <div class="table-wrap" style="margin-top:12px;">
+                <table>
+                  <tbody>
+                    ${e.detail.length === 0 ? '<tr><td class="text-muted">Tidak ada detail tambahan.</td></tr>'
+                      : e.detail.map(([k, v]) => `<tr><td style="min-width:160px;"><strong>${escapeHtml(k)}</strong></td><td>${escapeHtml(v)}</td></tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
+              <button class="btn btn-sm btn-primary" style="margin-top:12px;"
+                data-tpmb-act="navigate" data-tpmb-a1="${escapeHtml(e.tab)}"
+                data-tpmb-a2="${escapeHtml(patient.id)}">Buka Menu ${escapeHtml(e.label)}</button>
+            ` : ''}
+          </div>`).join('')}
+    `;
+  });
 
   // ==================== 4. FARMASI (FEFO PENUH) ====================
   let pharmacyTab = 'stok'; // 'stok' | 'eresep' | 'kartu' | 'opname'
@@ -3569,7 +3929,8 @@ window.TPMB_APP = (function () {
     // atribut data yang ter-escape.
     const CLICK_ACTIONS = {
       navigate, callQueuePatient, startExamFromQueue, billQueueToCashier,
-      confirmBooking, rejectBooking, archivePatient, restorePatient, adjustBatch, deleteBatch,
+      confirmBooking, rejectBooking, archivePatient, restorePatient, openPatientHistory,
+      setHistoryFilter, toggleHistoryEntry, printPatientHistory, adjustBatch, deleteBatch,
       dispenseEPrescription, printEtiket, openShiftClosingModal, payInvoice,
       payWithQrisModal, previewReceipt, editInvoiceModal, closeModal,
       cancelEditTariff, editTariff, deleteTariff, cancelEditDrug, editDrug,
@@ -3664,6 +4025,8 @@ window.TPMB_APP = (function () {
     editVaccine,
     cancelEditVaccine,
     deleteVaccine,
+    collectPatientHistory,
+    openPatientHistory,
     setupDrugSearch,
     renderIcdPicker,
     setupIcdPicker,
