@@ -87,6 +87,8 @@ export interface Kv {
   // Kunci enkripsi secret SATUSEHAT dari Workers Secret (tahap 2).
   // Kosong = simpan secret baru ditolak, tidak plaintext di D1.
   secretKey?: string;
+  // Token opsional penyiapan pertama (SETUP_TOKEN) agar setupFirstPin tertutup saat deploy baru.
+  setupToken?: string;
   read(key: string): Promise<string>;
   write(key: string, value: string): Promise<void>;
   // Tulis hanya bila nilai tersimpan masih persis `expected`; false bila
@@ -1095,8 +1097,39 @@ function assertGen(auth: AuthStore, role: Role, gen: number): void {
 // yang lebih panjang adalah penahan tambahannya, bukan kunci global
 // yang bisa dipakai mengunci Bidan berulang-ulang.
 
-async function attemptBucket(kind: Role | "recovery", ip: string): Promise<string> {
-  const ipHash = (await sha256Hex(ip || "tanpa-ip")).slice(0, 16);
+/** Normalisasi IP untuk ember laju/kunci: IPv4 utuh, IPv4-mapped ke IPv4, IPv6 ke prefiks /64. */
+export function normalizeIpBucket(ip: string): string {
+  let s = (ip || "").trim().toLowerCase();
+  if (!s || s === "tanpa-ip") return "tanpa-ip";
+  if (s.startsWith("[") && s.endsWith("]")) s = s.slice(1, -1);
+  const zone = s.indexOf("%");
+  if (zone >= 0) s = s.slice(0, zone);
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(s)) return s;
+  const mappedDotted = s.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (mappedDotted) return mappedDotted[1]!;
+  if (!s.includes(":")) return s;
+  const halves = s.split("::");
+  if (halves.length > 2) return s;
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
+  const fill = halves.length === 2 ? 8 - left.length - right.length : 0;
+  if (fill < 0 || (halves.length === 1 && left.length !== 8)) return s;
+  const parts = [...left, ...Array<string>(fill).fill("0"), ...right];
+  if (parts.length !== 8 || parts.some((p) => !/^[0-9a-f]{1,4}$/.test(p))) return s;
+  const h = parts.map((p) => p.padStart(4, "0"));
+  if (
+    h[0] === "0000" && h[1] === "0000" && h[2] === "0000" && h[3] === "0000" &&
+    h[4] === "0000" && h[5] === "ffff"
+  ) {
+    const a = parseInt(h[6]!, 16);
+    const b = parseInt(h[7]!, 16);
+    return `${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`;
+  }
+  return `${h[0]}:${h[1]}:${h[2]}:${h[3]}::/64`;
+}
+
+async function attemptBucket(kind: Role | "recovery" | "setup", ip: string): Promise<string> {
+  const ipHash = (await sha256Hex(normalizeIpBucket(ip || "tanpa-ip"))).slice(0, 16);
   return `${kind}:${ipHash}`;
 }
 
@@ -1127,6 +1160,8 @@ function lockError(lockedUntil: number): Error {
   return new Error(`Terlalu banyak percobaan salah. Coba lagi dalam ${minutes} menit.`);
 }
 
+const MAX_ATTEMPT_BUCKETS = 2500;
+
 /** Klaim satu jatah penilaian; melempar bila ember terkunci/penuh. */
 async function claimAttempt(kv: Kv, bucket: string): Promise<void> {
   await mutateKey(kv, KEYS.attempts, (raw) => {
@@ -1144,12 +1179,22 @@ async function claimAttempt(kv: Kv, bucket: string): Promise<void> {
     }
     rec.attempts += 1;
     attempts[bucket] = rec;
-    // Pagar ukuran: buang ember berawal paling lama bila kebanyakan.
-    const keys = Object.keys(attempts);
-    if (keys.length > 1000) {
-      keys.sort((a, b) => attempts[a]!.windowStart - attempts[b]!.windowStart);
-      for (const k of keys.slice(0, keys.length - 1000)) {
-        if (k !== bucket) delete attempts[k];
+    // Pagar ukuran: buang hanya ember yang belum terkunci (percobaan paling sedikit, lalu paling lama).
+    // Jika masih penuh oleh ember terkunci aktif, tolak fail-closed tanpa menghapus kunci aktif.
+    let keys = Object.keys(attempts);
+    if (keys.length > MAX_ATTEMPT_BUCKETS) {
+      const evictable = keys
+        .filter((k) => k !== bucket && attempts[k]!.lockedUntil <= now)
+        .sort((a, b) =>
+          (attempts[a]!.attempts - attempts[b]!.attempts) ||
+          (attempts[a]!.windowStart - attempts[b]!.windowStart));
+      const excess = keys.length - MAX_ATTEMPT_BUCKETS;
+      for (const k of evictable.slice(0, excess)) {
+        delete attempts[k];
+      }
+      keys = Object.keys(attempts);
+      if (keys.length > MAX_ATTEMPT_BUCKETS) {
+        throw new Error("Layanan autentikasi sedang sibuk. Coba lagi beberapa menit.");
       }
     }
     return { next: JSON.stringify(attempts), result: null };
@@ -1365,6 +1410,7 @@ export interface Bootstrap {
   hasBidan: boolean;
   hasAsisten: boolean;
   hasRecovery: boolean;
+  setupTokenRequired: boolean;
   practiceName: string;
   bidanName: string;
 }
@@ -1430,20 +1476,25 @@ export async function getBootstrap(kv: Kv): Promise<Bootstrap> {
     hasBidan: Boolean(auth.bidan),
     hasAsisten: Boolean(auth.asisten),
     hasRecovery: Boolean(auth.recovery),
+    setupTokenRequired: Boolean((kv.setupToken ?? "").trim()),
     practiceName: meta.practiceName || "TPMB Pribadi",
     bidanName: meta.bidanName,
   };
 }
 
 function checkPinShape(pin: string): void {
-  if (pin.length < 4 || pin.length > 64) {
-    throw new Error("PIN minimal 4 karakter dan maksimal 64 karakter.");
+  if (pin.length < 6 || pin.length > 64) {
+    throw new Error("PIN minimal 6 karakter dan maksimal 64 karakter.");
   }
   const digits = /^\d+$/.test(pin);
   const run = digits && [...pin].every((c, i, a) =>
     i === 0 || Number(c) - Number(a[i - 1]) === Number(a[1]) - Number(a[0]));
-  if (/^(.)\1+$/.test(pin) || (run && Math.abs(Number(pin[1]) - Number(pin[0])) === 1)) {
-    throw new Error("PIN terlalu mudah ditebak (angka sama atau berurutan). Pilih PIN lain.");
+  if (
+    /^(.)\1+$/.test(pin) ||
+    /^(.{2})\1+$/.test(pin) ||
+    (run && Math.abs(Number(pin[1]) - Number(pin[0])) === 1)
+  ) {
+    throw new Error("PIN terlalu mudah ditebak (angka sama, berulang, atau berurutan). Pilih PIN lain.");
   }
 }
 
@@ -1510,15 +1561,34 @@ export async function login(
 export async function setupFirstPin(
   kv: Kv,
   pin: string,
+  setupToken = "",
+  ip = "",
 ): Promise<{ token: string; role: Role; expiresAt: number }> {
   await ensureMigrated(kv);
-  checkPinShape(pin.trim());
   // Cek murah dulu sebelum kerja kripto berat (audit pra-deploy
   // #6); klaim atomik di mutateAuth tetap penentu pemenangnya.
   const existing = await readJson<AuthStore>(kv, KEYS.auth, {});
   if (existing.bidan || existing.asisten) {
     throw new Error("PIN sudah diatur. Masuk dengan PIN Anda.");
   }
+  const requiredSetup = (kv.setupToken ?? "").trim();
+  if (requiredSetup) {
+    const bucket = await attemptBucket("setup", ip);
+    await claimAttempt(kv, bucket);
+    const [givenHash, expectedHash] = await Promise.all([
+      sha256Hex(setupToken.trim()),
+      sha256Hex(requiredSetup),
+    ]);
+    if (!constantTimeEqual(givenHash, expectedHash)) {
+      const lockedUntil = await settleAttempt(kv, bucket, false);
+      if (lockedUntil > Date.now()) {
+        throw new Error("Token penyiapan salah, dan percobaan dari jaringan ini dikunci 5 menit.");
+      }
+      throw new Error("Token penyiapan awal tidak cocok.");
+    }
+    await settleAttempt(kv, bucket, true);
+  }
+  checkPinShape(pin.trim());
   const record = await makePinRecord(pin.trim(), "pin");
   // Klaim atomik auth + sesi + audit dalam satu transaksi sehingga
   // penyiapan pertama tidak pernah berhenti setengah jalan.

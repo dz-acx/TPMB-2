@@ -582,14 +582,14 @@ window.TPMB_TAHAP4 = (function () {
           <form id="form-pin-bidan">
             <div class="form-group">
               <label for="pin-bidan-input">PIN Bidan Pemilik (Akses Penuh) ${auth.bidanPinSet ? '<span class="badge badge-success">Sudah Diatur</span>' : '<span class="badge badge-warning">Belum Diatur</span>'}</label>
-              <input type="password" id="pin-bidan-input" inputmode="numeric" minlength="4" placeholder="Minimal 4 digit/karakter" required />
+              <input type="password" id="pin-bidan-input" minlength="6" placeholder="Minimal 6 karakter (angka/huruf)" required />
             </div>
             <button type="submit" class="btn btn-primary btn-sm">${I('kunci')} Simpan PIN Bidan</button>
           </form>
           <form id="form-pin-asisten">
             <div class="form-group">
               <label for="pin-asisten-input">PIN Asisten / Admin (Terbatas) ${auth.asistenPinSet ? '<span class="badge badge-success">Sudah Diatur</span>' : '<span class="badge badge-muted">Belum Diatur</span>'}</label>
-              <input type="password" id="pin-asisten-input" inputmode="numeric" minlength="4" placeholder="Minimal 4 digit/karakter" required />
+              <input type="password" id="pin-asisten-input" minlength="6" placeholder="Minimal 6 karakter (angka/huruf)" required />
             </div>
             <div class="flex gap-8">
               <button type="submit" class="btn btn-secondary btn-sm">${I('kunci')} Simpan PIN Asisten</button>
@@ -631,8 +631,8 @@ window.TPMB_TAHAP4 = (function () {
         e.preventDefault();
         const input = document.getElementById(inputId);
         const pin = input.value.trim();
-        if (pin.length < 4) {
-          S.showToast('PIN minimal 4 karakter.', 'danger');
+        if (pin.length < 6) {
+          S.showToast('PIN minimal 6 karakter.', 'danger');
           return;
         }
         try {

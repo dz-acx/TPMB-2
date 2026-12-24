@@ -21,6 +21,8 @@ interface Env {
   // dipasang: simpan secret SATUSEHAT ditolak sampai kunci ini ada,
   // supaya secret tidak pernah tersimpan plaintext di D1.
   SATUSEHAT_SECRET_KEY?: string;
+  // Token opsional penyiapan pertama (Workers Secret): jika diisi, setupFirstPin mewajibkannya.
+  SETUP_TOKEN?: string;
 }
 
 // Pengerasan keamanan lapisan Cloudflare (20 Des 2026):
@@ -95,6 +97,7 @@ async function ensureSettingsTableOnMissing<T>(env: Env, op: () => Promise<T>): 
 function kv(env: Env): sec.Kv {
   return {
     secretKey: env.SATUSEHAT_SECRET_KEY,
+    setupToken: env.SETUP_TOKEN,
     async read(key: string): Promise<string> {
       return ensureSettingsTableOnMissing(env, async () => {
         const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?")
@@ -313,7 +316,7 @@ async function verifyTurnstile(env: Env, token: string, ip: string, hostname: st
 const ACTIONS = new Map<string, (env: Env, a: Args, ip: string, hostname: string) => Promise<unknown>>(Object.entries({
   getBootstrap: (env) => sec.getBootstrap(kv(env)),
   login: (env, a, ip) => sec.login(kv(env), a.role, String(a.pin ?? ""), ip),
-  setupFirstPin: (env, a) => sec.setupFirstPin(kv(env), String(a.pin ?? "")),
+  setupFirstPin: (env, a, ip) => sec.setupFirstPin(kv(env), String(a.pin ?? ""), String(a.setupToken ?? ""), ip),
   logout: async (env, a) => {
     await sec.logout(kv(env), String(a.token ?? ""));
     return { ok: true };
@@ -426,13 +429,36 @@ function httpsRedirect(request: Request, url: URL): Response | null {
 // kiriman raksasa tidak menumpuk di memori. Kiriman sah di bawah
 // atau tepat pada batas (termasuk cadangan besar yang wajar) dibaca
 // utuh seperti sebelumnya.
+const SMALL_BODY_BYTES = 65_536;
 const MAX_BODY_BYTES = 22_000_000;
+const MAX_CONCURRENT_LARGE_BODIES = 3;
+let activeLargeBodies = 0;
+
+const LARGE_BODY_PREFIX_RE =
+  /^\s*\{\s*"action"\s*:\s*"(saveAppState|restoreState)"\s*,\s*"args"\s*:\s*\{\s*"token"\s*:\s*"([0-9a-f]{64})"/;
 
 type BodyResult =
   | { ok: true; text: string }
-  | { ok: false; status: 400 | 413 };
+  | { ok: false; status: 400 | 413 | 429; error?: string };
 
-async function readBodyLimited(request: Request): Promise<BodyResult> {
+function readPrefixText(chunks: Uint8Array[], extra: Uint8Array, limit = 512): string {
+  const out = new Uint8Array(limit);
+  let pos = 0;
+  for (const ch of chunks) {
+    if (pos >= limit) break;
+    const take = Math.min(ch.byteLength, limit - pos);
+    out.set(ch.subarray(0, take), pos);
+    pos += take;
+  }
+  if (pos < limit) {
+    const take = Math.min(extra.byteLength, limit - pos);
+    out.set(extra.subarray(0, take), pos);
+    pos += take;
+  }
+  return new TextDecoder().decode(out.subarray(0, pos));
+}
+
+async function readBodyLimited(request: Request, env: Env, ipKey: string): Promise<BodyResult> {
   // Jalan pintas: Content-Length jujur yang sudah melewati batas
   // ditolak tanpa membaca badan sama sekali.
   const declared = Number(request.headers.get("content-length") ?? 0);
@@ -442,12 +468,38 @@ async function readBodyLimited(request: Request): Promise<BodyResult> {
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
+  let largeChecked = false;
+  let heldSlot = false;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
       total += value.byteLength;
+      if (total > SMALL_BODY_BYTES && !largeChecked) {
+        const prefix = readPrefixText(chunks, value, 512);
+        const match = prefix.match(LARGE_BODY_PREFIX_RE);
+        if (!match) {
+          try { await reader.cancel(); } catch { /* aliran sudah putus */ }
+          return { ok: false, status: 413 };
+        }
+        if (rateLimited(`besar:${ipKey}`, 60, 10 * 60_000)) {
+          try { await reader.cancel(); } catch { /* aliran sudah putus */ }
+          return { ok: false, status: 429, error: "Terlalu banyak kiriman besar. Tunggu beberapa menit." };
+        }
+        if (activeLargeBodies >= MAX_CONCURRENT_LARGE_BODIES) {
+          try { await reader.cancel(); } catch { /* aliran sudah putus */ }
+          return { ok: false, status: 429, error: "Layanan sedang memproses kiriman besar lain. Coba sebentar lagi." };
+        }
+        const role = await sec.roleForToken(kv(env), match[2]!);
+        if (!role || (match[1] === "restoreState" && role !== "bidan")) {
+          try { await reader.cancel(); } catch { /* aliran sudah putus */ }
+          return { ok: false, status: 400, error: "Sesi tidak berlaku atau tidak berhak untuk kiriman besar." };
+        }
+        activeLargeBodies += 1;
+        heldSlot = true;
+        largeChecked = true;
+      }
       if (total > MAX_BODY_BYTES) {
         // Potongan yang melewati batas tidak ditampung dan aliran
         // dibatalkan: pengirim berhenti dibaca di titik ini.
@@ -458,6 +510,8 @@ async function readBodyLimited(request: Request): Promise<BodyResult> {
     }
   } catch {
     return { ok: false, status: 400 };
+  } finally {
+    if (heldSlot) activeLargeBodies = Math.max(0, activeLargeBodies - 1);
   }
   const bytes = new Uint8Array(total);
   let offset = 0;
@@ -491,10 +545,14 @@ export default {
       if (origin && origin !== url.origin) return json({ ok: false, error: "Asal permintaan tidak diizinkan." }, 403, tsCsp);
       if (!(request.headers.get("content-type") ?? "").includes("application/json"))
         return json({ ok: false, error: "Kiriman tidak valid." }, 415, tsCsp);
-      const body = await readBodyLimited(request);
+      const ip = request.headers.get("cf-connecting-ip") ?? "tanpa-ip";
+      const ipKey = sec.normalizeIpBucket(ip);
+      if (rateLimited(`semua:${ipKey}`, 3000, 10 * 60_000))
+        return json({ ok: false, error: "Terlalu banyak permintaan. Tunggu beberapa menit." }, 429, tsCsp);
+      const body = await readBodyLimited(request, env, ipKey);
       if (!body.ok)
         return json(
-          { ok: false, error: body.status === 413 ? "Kiriman terlalu besar." : "Kiriman tidak valid." },
+          { ok: false, error: body.error ?? (body.status === 413 ? "Kiriman terlalu besar." : "Kiriman tidak valid.") },
           body.status, tsCsp,
         );
       let rawPayload: unknown;
@@ -513,16 +571,15 @@ export default {
         return json({ ok: false, error: "Kiriman tidak valid." }, 400, tsCsp);
       const handler = typeof payload.action === "string" ? ACTIONS.get(payload.action) : undefined;
       if (!handler) return json({ ok: false, error: "Aksi tidak dikenal." }, 404, tsCsp);
-      const ip = request.headers.get("cf-connecting-ip") ?? "tanpa-ip";
       const action = String(payload.action);
       // Batas laju login per IP+peran, sejalan ember kunci PIN di
       // security.ts: tebakan peran satu tidak mengunci peran lain
       // dari jaringan yang sama.
       const loginRole = (payload.args as Args | undefined)?.role;
       const loginBucket = loginRole === "bidan" || loginRole === "asisten" ? loginRole : "lain";
-      if (action === "login" && rateLimited(`login:${ip}:${loginBucket}`, 20, 10 * 60_000))
+      if (action === "login" && rateLimited(`login:${ipKey}:${loginBucket}`, 20, 10 * 60_000))
         return json({ ok: false, error: "Terlalu banyak percobaan masuk. Tunggu beberapa menit." }, 429, tsCsp);
-      if (action === "submitPublicBooking" && rateLimited(`booking:${ip}`, 5, 10 * 60_000))
+      if (action === "submitPublicBooking" && rateLimited(`booking:${ipKey}`, 5, 10 * 60_000))
         return json({ ok: false, error: "Terlalu banyak booking dari jaringan ini. Tunggu beberapa menit." }, 429, tsCsp);
       // Batas laju aksi berat/publik lain (audit pra-deploy #6),
       // per IP per 10 menit, longgar untuk pemakaian klinik sah
@@ -539,9 +596,7 @@ export default {
         ["getPublicDisplay", 900],
       ]);
       const limit = RATE_LIMITS.get(action);
-      if (limit !== undefined && rateLimited(`${action}:${ip}`, limit, 10 * 60_000))
-        return json({ ok: false, error: "Terlalu banyak permintaan. Tunggu beberapa menit." }, 429, tsCsp);
-      if (rateLimited(`semua:${ip}`, 3000, 10 * 60_000))
+      if (limit !== undefined && rateLimited(`${action}:${ipKey}`, limit, 10 * 60_000))
         return json({ ok: false, error: "Terlalu banyak permintaan. Tunggu beberapa menit." }, 429, tsCsp);
       try {
         const result = await handler(env, (payload.args ?? {}) as Args, ip, url.hostname);

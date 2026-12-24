@@ -189,6 +189,7 @@ type Bootstrap = {
   hasBidan: boolean;
   hasAsisten: boolean;
   hasRecovery: boolean;
+  setupTokenRequired?: boolean;
   practiceName: string;
   bidanName: string;
 };
@@ -214,6 +215,7 @@ function readCachedBootstrap(): Bootstrap | null {
       hasBidan: Boolean(info.hasBidan),
       hasAsisten: Boolean(info.hasAsisten),
       hasRecovery: Boolean(info.hasRecovery),
+      setupTokenRequired: Boolean(info.setupTokenRequired),
       practiceName: typeof info.practiceName === "string" ? info.practiceName : "",
       bidanName: typeof info.bidanName === "string" ? info.bidanName : "",
     };
@@ -334,6 +336,7 @@ function AuthScreen({
   );
   const [pin, setPin] = useState("");
   const [pinAgain, setPinAgain] = useState("");
+  const [setupToken, setSetupToken] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -350,14 +353,18 @@ function AuthScreen({
     e.preventDefault();
     setError("");
     setNotice("");
+    if (setup && info.setupTokenRequired && !setupToken.trim()) {
+      setError("Token penyiapan awal wajib diisi.");
+      return;
+    }
     if ((setup || mode === "recovery") && pin !== pinAgain) {
       setError("PIN dan ulangannya tidak sama.");
       return;
     }
     // PIN baru diperiksa bentuknya sebelum kode pemulihan dipakai,
     // supaya kode sekali pakai tidak hangus untuk PIN yang ditolak.
-    if (mode === "recovery" && (pin.trim().length < 4 || pin.trim().length > 64)) {
-      setError("PIN minimal 4 karakter dan maksimal 64 karakter.");
+    if ((setup || mode === "recovery") && (pin.trim().length < 6 || pin.trim().length > 64)) {
+      setError("PIN minimal 6 karakter dan maksimal 64 karakter.");
       return;
     }
     setBusy(true);
@@ -384,7 +391,7 @@ function AuthScreen({
         return;
       }
       const res = setup
-        ? await api.setupFirstPin({ pin })
+        ? await api.setupFirstPin(info.setupTokenRequired ? { pin, setupToken } : { pin })
         : await api.login({ role, pin });
       onSession(res.token);
     } catch (err) {
@@ -438,6 +445,19 @@ function AuthScreen({
               </select>
             </div>
           )}
+          {setup && info.setupTokenRequired && (
+            <div className="form-group">
+              <label htmlFor="setup-token">Token Penyiapan Awal</label>
+              <input
+                type="password"
+                id="setup-token"
+                autoComplete="off"
+                placeholder="Masukkan token penyiapan..."
+                value={setupToken}
+                onChange={(e) => setSetupToken(e.target.value)}
+              />
+            </div>
+          )}
           {mode === "recovery" && !setup && (
             <div className="form-group">
               <label htmlFor="recovery-code">Kode Pemulihan</label>
@@ -454,7 +474,7 @@ function AuthScreen({
           )}
           <div className="form-group">
             <label htmlFor="unlock-pin">
-              {setup ? "PIN Bidan Baru (minimal 4 karakter)" : mode === "recovery" ? "PIN Bidan Baru" : "PIN Akses"}
+              {setup || mode === "recovery" ? "PIN Bidan Baru (minimal 6 karakter)" : "PIN Akses"}
             </label>
             <input
               type="password"
