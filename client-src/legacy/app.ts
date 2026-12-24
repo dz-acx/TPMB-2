@@ -1802,12 +1802,14 @@ window.TPMB_APP = (function () {
       const items = (Array.isArray(r.items) ? r.items : [])
         .map((x) => x ? histParts([x.name, Number(x.qty) > 1 ? `x${x.qty}` : '']) : '').join('; ');
       const status = r.status === 'lunas' ? 'Lunas' : 'Belum lunas';
+      const totalText = r.total === null ? 'Terbatas' : S.formatRupiah(r.total);
+      const paidText = r.paidAmount === null ? 'Terbatas' : (Number(r.paidAmount) > 0 ? S.formatRupiah(r.paidAmount) : '');
       add('kasir', 'Kasir', 'kasir', r,
         `Kasir — ${status}`,
-        histParts([items, S.formatRupiah(r.total)]),
+        histParts([items, totalText]),
         [['Tanggal', historyDateID(r.date)], ['No. tagihan', r.invoiceNo],
-         ['Sumber', r.sourceLabel], ['Item', items], ['Total', S.formatRupiah(r.total)],
-         ['Terbayar', Number(r.paidAmount) > 0 ? S.formatRupiah(r.paidAmount) : ''],
+         ['Sumber', r.sourceLabel], ['Item', items], ['Total', totalText],
+         ['Terbayar', paidText],
          ['Metode', r.method], ['Status', status]]);
     });
 
@@ -2645,17 +2647,18 @@ window.TPMB_APP = (function () {
               <tbody>
                 ${st.invoices.map((inv) => {
                   const p = S.getPatient(inv.patientId);
+                  const isRedacted = inv.total === null;
                   const itemsSummary = inv.items.map((it) => `${it.name} x${escapeHtml(it.qty || 1)}`).join(', ');
-                  const msg = p ? `Halo ${p.name}, kuitansi pembayaran ${inv.invoiceNo} tgl ${S.formatDateID(inv.date)} di ${st.settings.practiceName} (${itemsSummary}) sebesar ${S.formatRupiah(inv.total)} (${inv.method || 'Lunas'}). Terima kasih.` : '';
+                  const msg = p && !isRedacted ? `Halo ${p.name}, kuitansi pembayaran ${inv.invoiceNo} tgl ${S.formatDateID(inv.date)} di ${st.settings.practiceName} (${itemsSummary}) sebesar ${S.formatRupiah(inv.total)} (${inv.method || 'Lunas'}). Terima kasih.` : '';
                   return `<tr>
                     <td><strong>${escapeHtml(inv.invoiceNo || 'Tanpa nomor')}</strong><br/><span class="text-muted">${S.formatDateID(inv.date)}</span>${inv.locked ? `<br/><span class="badge badge-muted">${I('kunci')} Shift Terkunci</span>` : ''}</td>
                     <td>${p ? escapeHtml(p.name) : '-'}</td>
                     <td>
                       <ul class="plain-list">
-                        ${inv.items.map((it) => `<li>${escapeHtml(it.name)} x${escapeHtml(it.qty || 1)} (${S.formatRupiah((it.price || 0) * (it.qty || 1))})</li>`).join('')}
+                        ${inv.items.map((it) => `<li>${escapeHtml(it.name)} x${escapeHtml(it.qty || 1)} (${isRedacted || it.price === null ? 'Terbatas' : S.formatRupiah((it.price || 0) * (it.qty || 1))})</li>`).join('')}
                       </ul>
                     </td>
-                    <td><strong>${S.formatRupiah(inv.total)}</strong>${(inv.corrections || []).length ? `<br/><span class="badge badge-warning">Dikoreksi ${inv.corrections.length}x</span>` : ''}</td>
+                    <td><strong>${isRedacted ? 'Terbatas' : S.formatRupiah(inv.total)}</strong>${(inv.corrections || []).length ? `<br/><span class="badge badge-warning">Dikoreksi ${inv.corrections.length}x</span>` : ''}</td>
                     <td>
                       ${inv.status === 'lunas'
                         ? `<span class="badge badge-success">Lunas (${escapeHtml(inv.method)})</span>`
@@ -2666,7 +2669,7 @@ window.TPMB_APP = (function () {
                         <button class="btn btn-sm btn-success" data-tpmb-act="payInvoice" data-tpmb-a1="${escapeHtml(inv.id)}" data-tpmb-a2="Tunai">Tunai</button>
                         <button class="btn btn-sm btn-primary" data-tpmb-act="payWithQrisModal" data-tpmb-a1="${escapeHtml(inv.id)}">QRIS</button>
                         <button class="btn btn-sm btn-secondary" data-tpmb-act="payInvoice" data-tpmb-a1="${escapeHtml(inv.id)}" data-tpmb-a2="Transfer">Transfer</button>
-                      ` : `
+                      ` : isRedacted ? '<span class="text-muted">Terbatas</span>' : `
                         <button class="btn btn-sm btn-secondary" data-tpmb-act="previewReceipt" data-tpmb-a1="${escapeHtml(inv.id)}">${I('cetak')} Struk</button>
                         ${p && p.phone ? `<a class="btn btn-sm btn-wa" target="_blank" rel="noopener noreferrer" href="${S.buildWaLink(p.phone, msg)}">${I('chat')} WA</a>` : ''}
                       `}

@@ -279,7 +279,11 @@ type Args = Record<string, any>;
 // jawaban gagal, hostname/action tidak cocok, jaringan gagal, atau
 // timeout semuanya menolak booking sebelum kuota D1 tersentuh.
 async function verifyTurnstile(env: Env, token: string, ip: string, hostname: string): Promise<void> {
+  const siteKey = (env.TURNSTILE_SITE_KEY ?? "").trim();
   const secret = (env.TURNSTILE_SECRET ?? "").trim();
+  if (siteKey && !secret) {
+    throw new Error("Verifikasi keamanan belum terkonfigurasi lengkap di layanan.");
+  }
   if (!secret) return;
   const reject = () => {
     throw new Error("Verifikasi keamanan belum lolos. Selesaikan verifikasi lalu coba lagi.");
@@ -338,7 +342,12 @@ const ACTIONS = new Map<string, (env: Env, a: Args, ip: string, hostname: string
   resetData: (env, a) => sec.resetData(kv(env), String(a.token ?? "")),
   restoreState: (env, a) => sec.restoreState(kv(env), String(a.token ?? ""), String(a.stateJson ?? "")),
   setSatusehatSecret: (env, a) =>
-    sec.setSatusehatSecret(kv(env), String(a.token ?? ""), String(a.secret ?? "")),
+    sec.setSatusehatSecret(
+      kv(env),
+      String(a.token ?? ""),
+      String(a.secret ?? ""),
+      a.environment === "sandbox" || a.environment === "production" ? a.environment : undefined,
+    ),
   getSatusehatStatus: (env, a) => satusehat.getSatusehatStatus(kv(env), String(a.token ?? "")),
   saveSatusehatConfig: (env, a) =>
     satusehat.saveSatusehatConfig(kv(env), String(a.token ?? ""), {
@@ -358,7 +367,7 @@ const ACTIONS = new Map<string, (env: Env, a: Args, ip: string, hostname: string
   getClinicBookings: (env, a) => sec.getClinicBookings(kv(env), String(a.token ?? "")),
   getPublicBooking: async (env, a) => ({
     ...(await sec.getPublicBooking(kv(env), String(a.date ?? ""))),
-    turnstileSiteKey: (env.TURNSTILE_SITE_KEY ?? "").trim(),
+    turnstileSiteKey: (env.TURNSTILE_SECRET ?? "").trim() ? (env.TURNSTILE_SITE_KEY ?? "").trim() : "",
   }),
   submitPublicBooking: async (env, a, ip, hostname) => {
     await verifyTurnstile(env, String(a["cf-turnstile-response"] ?? a.turnstileToken ?? ""), ip, hostname);
@@ -369,7 +378,7 @@ const ACTIONS = new Map<string, (env: Env, a: Args, ip: string, hostname: string
       time: String(a.time ?? ""),
       note: String(a.note ?? ""),
       website: String(a.website ?? ""),
-    });
+    }, ip);
   },
   getPublicDisplay: (env, a) => sec.getPublicDisplay(kv(env), String(a.date ?? "")),
 }));
@@ -536,7 +545,7 @@ function json(body: unknown, status = 200, turnstile = false): Response {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const tsCsp = Boolean((env.TURNSTILE_SITE_KEY ?? "").trim());
+    const tsCsp = Boolean((env.TURNSTILE_SITE_KEY ?? "").trim() && (env.TURNSTILE_SECRET ?? "").trim());
     const redirect = httpsRedirect(request, url);
     if (redirect) return redirect;
     if (url.pathname === "/actions") {

@@ -197,6 +197,8 @@ export const KEYS = {
   attempts: "tpmb_auth_attempts",
   bookingLog: "tpmb_booking_submit_log",
   secret: "satusehat_client_secret",
+  secretSandbox: "satusehat_client_secret_sandbox",
+  secretProduction: "satusehat_client_secret_production",
   satusehatQueue: "tpmb_satusehat_queue",
   satusehatConfig: "tpmb_satusehat_config",
   // Aset gambar settings terpisah per gambar (akar D1 #7); hanya
@@ -851,8 +853,35 @@ function fitListJson(list: AnyRecord[], maxEntries: number): string {
   }
   return raw;
 }
+const MAX_PUBLIC_AUDIT = 500;
 function auditJson(list: AnyRecord[]): string {
-  return fitListJson(list, 10_000);
+  // Batasi entri publik (paling baru dipertahankan) agar banjir booking tidak mengusir audit staf.
+  let publikCount = 0;
+  const kept: AnyRecord[] = [];
+  for (const e of list) {
+    if (kept.length >= 10_000) break;
+    if (e["actorRole"] === "publik") {
+      if (publikCount >= MAX_PUBLIC_AUDIT) continue;
+      publikCount++;
+    }
+    kept.push(e);
+  }
+  let raw = JSON.stringify(kept);
+  while (publikCount > 0 && byteLen(raw) > MAX_ROW_BYTES) {
+    let drop = Math.max(1, Math.min(publikCount, Math.ceil(publikCount * 0.25)));
+    publikCount -= drop;
+    for (let i = kept.length - 1; i >= 0 && drop > 0; i--) {
+      if (kept[i]!["actorRole"] === "publik") {
+        kept.splice(i, 1);
+        drop--;
+      }
+    }
+    raw = JSON.stringify(kept);
+  }
+  if (byteLen(raw) > MAX_ROW_BYTES) {
+    return fitListJson(kept, 10_000);
+  }
+  return raw;
 }
 // Booking menunggu tidak pernah dipangkas diam-diam, jadi pintu
 // masuknya yang dibatasi: jumlah menunggu dan ukuran baris hasil
@@ -1940,6 +1969,26 @@ export interface StatePayload {
  * (membuat tagihan dan menerima pembayaran); yang disaring adalah
  * nominal BPJS dan pendapatan terkumpulnya.
  */
+function redactLockedInvoice(inv: AnyRecord): AnyRecord {
+  const copy: AnyRecord = { ...inv, total: null, paidAmount: null };
+  if (Array.isArray(inv["items"])) {
+    copy["items"] = inv["items"].map((it) => {
+      const item = asRecord(it);
+      return { ...item, price: null };
+    });
+  }
+  if (Array.isArray(inv["corrections"])) {
+    copy["corrections"] = inv["corrections"].map((c) => {
+      const corr = asRecord(c);
+      const out: AnyRecord = { ...corr };
+      if ("before" in corr) out["before"] = {};
+      if ("after" in corr) out["after"] = {};
+      return out;
+    });
+  }
+  return copy;
+}
+
 function redactForAsisten(state: AnyRecord, bookings: AnyRecord[], auditLogs: AnyRecord[]): void {
   // Tanda tangan + stempel praktik dan konfigurasi SATUSEHAT tidak
   // diterima Asisten (bahan memalsukan surat di luar aplikasi).
@@ -1960,6 +2009,12 @@ function redactForAsisten(state: AnyRecord, bookings: AnyRecord[], auditLogs: An
     const byMethod = asRecord(sh["byMethod"]);
     for (const k of Object.keys(byMethod)) byMethod[k] = null;
     sh["byMethod"] = byMethod;
+  }
+  if (Array.isArray(state["invoices"])) {
+    state["invoices"] = state["invoices"].map((raw) => {
+      const inv = asRecord(raw);
+      return (inv["locked"] || str(inv["shiftId"])) ? redactLockedInvoice(inv) : inv;
+    });
   }
   for (const b of bookings) b["servicePrice"] = null;
   for (const e of auditLogs) {
@@ -1987,7 +2042,12 @@ export async function getAppState(kv: Kv, token: string): Promise<StatePayload> 
     return { stateJson: "", version, stateHash, role, updatedAt };
   }
   const auth = await readJson<AuthStore>(kv, KEYS.auth, {});
-  const secret = await kv.read(KEYS.secret);
+  const [secretLegacy, secretSandbox, secretProduction] = await Promise.all([
+    kv.read(KEYS.secret),
+    kv.read(KEYS.secretSandbox),
+    kv.read(KEYS.secretProduction),
+  ]);
+  const secret = Boolean(secretLegacy || secretSandbox || secretProduction);
   const settings = asRecord(state["settings"]);
   const satusehat = asRecord(settings["satusehat"]);
   if (role === "asisten") redactForAsisten(state, bookings, auditLogs);
@@ -2004,7 +2064,7 @@ export async function getAppState(kv: Kv, token: string): Promise<StatePayload> 
       satusehat: {
         ...satusehat,
         clientSecret: "",
-        clientSecretSet: role === "bidan" ? Boolean(secret) : false,
+        clientSecretSet: role === "bidan" ? secret : false,
         // Mask penuh tanpa potongan secret; Asisten tidak menerima
         // penanda secret dalam bentuk apa pun.
         clientSecretMasked: secret && role === "bidan" ? "••••••••••••" : "",
@@ -2072,13 +2132,15 @@ function enforceAssistantRules(
     if (!before) continue;
     if (claim["amount"] === null || claim["amount"] === undefined) {
       claim["amount"] = before["amount"];
-    } else if (Number(claim["amount"]) !== Number(before["amount"])) {
+    } else {
       throw new Error("Akses ditolak: mengubah nominal klaim BPJS hanya untuk Bidan Pemilik.");
     }
   }
 
   const currentInvoices = new Map(asArray(current["invoices"]).map((i) => [str(i["id"]), i]));
-  for (const inv of asArray(next["invoices"])) {
+  const nextInvoices = asArray(next["invoices"]);
+  for (let idx = 0; idx < nextInvoices.length; idx++) {
+    const inv = nextInvoices[idx]!;
     const before = currentInvoices.get(str(inv["id"]));
     if (before && (Boolean(inv["locked"]) !== Boolean(before["locked"]) || str(inv["shiftId"]) !== str(before["shiftId"]))) {
       throw new Error("Akses ditolak: mengunci transaksi kasir hanya untuk Bidan Pemilik.");
@@ -2086,7 +2148,15 @@ function enforceAssistantRules(
     if (!before && (inv["locked"] || inv["shiftId"])) {
       throw new Error("Akses ditolak: mengunci transaksi kasir hanya untuk Bidan Pemilik.");
     }
+    if (before && (Boolean(before["locked"]) || str(before["shiftId"]))) {
+      if (JSON.stringify(inv) === JSON.stringify(redactLockedInvoice(before))) {
+        nextInvoices[idx] = before;
+      } else {
+        throw new Error("Akses ditolak: transaksi kasir yang sudah terkunci hanya untuk Bidan Pemilik.");
+      }
+    }
   }
+  if (Array.isArray(next["invoices"])) next["invoices"] = nextInvoices;
 
   // Hapus dihitung per jumlah salinan id (audit pra-deploy #1):
   // kloning se-id lalu membuang aslinya tetap penghapusan, dan
@@ -5359,12 +5429,14 @@ export async function resetData(kv: Kv, token: string): Promise<{ version: numbe
     const raws = await Promise.all([
       kv.read(KEYS.stateVersion), kv.read(KEYS.bookings),
       kv.read(KEYS.audit), kv.read(KEYS.sessions), kv.read(KEYS.auth),
-      kv.read(KEYS.secret), kv.read(KEYS.satusehatQueue),
+      kv.read(KEYS.secret), kv.read(KEYS.secretSandbox), kv.read(KEYS.secretProduction),
+      kv.read(KEYS.satusehatQueue),
       kv.read(KEYS.satusehatConfig), kv.read(KEYS.stateUpdated),
       kv.read(KEYS.publicMeta), kv.read(KEYS.publicDisplay),
     ]);
     const [versionRaw, bookingsRaw, auditRaw, sessionsRaw, authRaw,
-      secretRaw, queueRaw, configRaw, updatedRaw, publicMetaRaw, publicDisplayRaw] = raws as string[];
+      secretRaw, secretSandboxRaw, secretProductionRaw,
+      queueRaw, configRaw, updatedRaw, publicMetaRaw, publicDisplayRaw] = raws as string[];
     const stateRaw = snap.raw;
     assertGen(parseAuthRaw(authRaw), "bidan", gen);
     if (!parseSessions(sessionsRaw).some((s) => constantTimeEqual(s.tokenHash, tokenHash))) {
@@ -5401,6 +5473,8 @@ export async function resetData(kv: Kv, token: string): Promise<{ version: numbe
       { key: KEYS.bookings, expected: bookingsRaw, value: "[]" },
       { key: KEYS.audit, expected: auditRaw, value: auditJson([entry, ...parseJsonArray(auditRaw)]) },
       { key: KEYS.secret, expected: secretRaw, value: "" },
+      { key: KEYS.secretSandbox, expected: secretSandboxRaw, value: "" },
+      { key: KEYS.secretProduction, expected: secretProductionRaw, value: "" },
       { key: KEYS.satusehatQueue, expected: queueRaw, value: "[]" },
       { key: KEYS.satusehatConfig, expected: configRaw, value: "" },
       { key: KEYS.stateUpdated, expected: updatedRaw, value: String(Date.now()) },
@@ -5644,19 +5718,74 @@ export async function encryptSatusehatSecret(kv: Kv, plain: string): Promise<str
   const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(plain));
   return `${SECRET_ENC_PREFIX}${b64encode(iv)}:${b64encode(new Uint8Array(ct))}`;
 }
+export function secretKeyForEnv(env?: "sandbox" | "production"): string {
+  if (env === "sandbox") return KEYS.secretSandbox;
+  if (env === "production") return KEYS.secretProduction;
+  return KEYS.secret;
+}
+
+export async function hasSatusehatSecret(
+  kv: Kv,
+  env?: "sandbox" | "production",
+): Promise<boolean> {
+  if (env === "sandbox" || env === "production") {
+    const other: "sandbox" | "production" = env === "sandbox" ? "production" : "sandbox";
+    const [cur, oth, legacy] = await Promise.all([
+      kv.read(secretKeyForEnv(env)),
+      kv.read(secretKeyForEnv(other)),
+      kv.read(KEYS.secret),
+    ]);
+    if (cur) return true;
+    if (oth) return false;
+    return Boolean(legacy);
+  }
+  const [leg, sb, pr] = await Promise.all([
+    kv.read(KEYS.secret),
+    kv.read(KEYS.secretSandbox),
+    kv.read(KEYS.secretProduction),
+  ]);
+  return Boolean(leg || sb || pr);
+}
+
 /** Baca secret terdekripsi. Plaintext lama dimigrasi terenkripsi
- *  begitu kunci tersedia; kunci salah = galat jelas, bukan diam. */
-export async function readSatusehatSecret(kv: Kv): Promise<string> {
-  const stored = await kv.read(KEYS.secret);
-  if (!stored) return "";
+ *  hanya bila kunci tersedia (fail-closed tanpa kunci); kunci salah = galat jelas. */
+export async function readSatusehatSecret(
+  kv: Kv,
+  env?: "sandbox" | "production",
+): Promise<string> {
+  let targetKey: string = KEYS.secret;
+  let stored = "";
+  if (env === "sandbox" || env === "production") {
+    const other: "sandbox" | "production" = env === "sandbox" ? "production" : "sandbox";
+    const envKey = secretKeyForEnv(env);
+    const [cur, oth, legacy] = await Promise.all([
+      kv.read(envKey),
+      kv.read(secretKeyForEnv(other)),
+      kv.read(KEYS.secret),
+    ]);
+    if (cur) {
+      targetKey = envKey;
+      stored = cur;
+    } else if (oth) {
+      return "";
+    } else if (legacy) {
+      targetKey = KEYS.secret;
+      stored = legacy;
+    } else {
+      return "";
+    }
+  } else {
+    stored = await kv.read(KEYS.secret);
+    if (!stored) return "";
+  }
   if (!stored.startsWith(SECRET_ENC_PREFIX)) {
-    if ((kv.secretKey ?? "").trim().length >= 32) {
-      const encrypted = await encryptSatusehatSecret(kv, stored);
-      if (kv.writeIfUnchanged) {
-        await kv.writeIfUnchanged(KEYS.secret, stored, encrypted);
-      } else {
-        await kv.write(KEYS.secret, encrypted);
-      }
+    // Blokir pemakaian plaintext tanpa kunci enkripsi yang siap.
+    await secretCryptoKey(kv);
+    const encrypted = await encryptSatusehatSecret(kv, stored);
+    if (kv.writeIfUnchanged) {
+      await kv.writeIfUnchanged(targetKey, stored, encrypted);
+    } else {
+      await kv.write(targetKey, encrypted);
     }
     return stored;
   }
@@ -5676,6 +5805,7 @@ export async function setSatusehatSecret(
   kv: Kv,
   token: string,
   secret: string,
+  env?: "sandbox" | "production",
 ): Promise<{ secretSet: boolean; masked: string }> {
   await ensureMigrated(kv);
   await requireBidan(kv, token, "mengubah client secret SATUSEHAT");
@@ -5684,21 +5814,27 @@ export async function setSatusehatSecret(
   if (clean.length > 1024) {
     throw new Error("Client secret terlalu panjang. Periksa lagi salinannya dari Kemenkes, lalu simpan ulang.");
   }
+  const targetKey = secretKeyForEnv(env);
+  const envSuffix = env ? ` (${env})` : "";
   // Fail-closed: tanpa kunci enkripsi, secret baru ditolak. Hapus
   // (kosong) selalu boleh. Klaim secret+audit dengan generasi sesi
   // diperiksa di potret yang diklaim (akar INTI #2).
   const stored = clean ? await encryptSatusehatSecret(kv, clean) : "";
   for (let attempt = 0; attempt < 30; attempt++) {
     const [secretRaw, auditRaw, authRaw] = await Promise.all([
-      kv.read(KEYS.secret), kv.read(KEYS.audit), kv.read(KEYS.auth),
+      kv.read(targetKey), kv.read(KEYS.audit), kv.read(KEYS.auth),
     ]);
     assertGen(parseAuthRaw(authRaw), "bidan", gen);
     const entry = {
-      ...serverAuditEntry("Bridging", clean ? "Simpan Secret SATUSEHAT" : "Hapus Secret SATUSEHAT", clean ? "Client secret diperbarui" : "Client secret dihapus"),
+      ...serverAuditEntry(
+        "Bridging",
+        clean ? "Simpan Secret SATUSEHAT" : "Hapus Secret SATUSEHAT",
+        clean ? `Client secret diperbarui${envSuffix}` : `Client secret dihapus${envSuffix}`,
+      ),
       actorRole: "bidan", actor: "Bidan", receivedAt: new Date().toISOString(),
     };
     const claimed = await claimAll(kv, [
-      { key: KEYS.secret, expected: secretRaw, value: stored },
+      { key: targetKey, expected: secretRaw, value: stored },
       { key: KEYS.audit, expected: auditRaw, value: auditJson([entry, ...parseJsonArray(auditRaw)]) },
       { key: KEYS.auth, expected: authRaw, value: authRaw },
     ]);
@@ -5750,7 +5886,7 @@ export interface BookingInput {
   website: string; // perangkap spam: manusia tidak melihat kolom ini
 }
 
-export async function submitPublicBooking(kv: Kv, input: BookingInput) {
+export async function submitPublicBooking(kv: Kv, input: BookingInput, ip = "") {
   await ensureMigrated(kv);
   if (input.website.trim()) {
     throw new Error("Permintaan tidak bisa diproses.");
@@ -5787,8 +5923,9 @@ export async function submitPublicBooking(kv: Kv, input: BookingInput) {
   // membaca ulang catatan yang sudah memuat kiriman pemenang.
   const now = Date.now();
   const claimId = randomHex(8);
+  const ipHash = (await sha256Hex(normalizeIpBucket(ip || "tanpa-ip"))).slice(0, 16);
   await mutateKey(kv, KEYS.bookingLog, (raw) => {
-    let log: { at: number; phone: string; id?: string }[] = [];
+    let log: { at: number; phone: string; ipHash?: string; id?: string }[] = [];
     try { log = JSON.parse(raw || "[]"); } catch { log = []; }
     log = (Array.isArray(log) ? log : [])
       .filter((x) => x && now - x.at < 24 * 60 * 60 * 1000);
@@ -5800,10 +5937,13 @@ export async function submitPublicBooking(kv: Kv, input: BookingInput) {
     if (lastHour.filter((x) => canonOf(x.phone) === canonPhone).length >= 3) {
       throw new Error("Nomor ini sudah mengirim beberapa booking dalam sejam terakhir. Tunggu sebentar atau hubungi praktik lewat WhatsApp.");
     }
+    if (lastHour.filter((x) => x.ipHash === ipHash).length >= 5) {
+      throw new Error("Terlalu banyak booking dari jaringan ini dalam sejam terakhir. Tunggu sebentar atau hubungi praktik lewat WhatsApp.");
+    }
     if (lastHour.length >= 30) {
       throw new Error("Booking sedang sangat ramai. Coba lagi beberapa menit lagi.");
     }
-    log.push({ at: now, phone: canonPhone, id: claimId });
+    log.push({ at: now, phone: canonPhone, ipHash, id: claimId });
     return { next: JSON.stringify(log), result: null };
   });
   const releaseClaim = async () => {
@@ -5839,7 +5979,10 @@ export async function submitPublicBooking(kv: Kv, input: BookingInput) {
     const pendingForPhone = bookings.filter((b) => {
       const d = str(b["phone"]).replace(/[^0-9]/g, "");
       const canon = d.startsWith("62") ? `0${d.slice(2)}` : d;
-      return canon === canonPhone && b["status"] === "menunggu" && str(b["date"]) >= today;
+      if (canon !== canonPhone || b["status"] !== "menunggu" || str(b["date"]) < today) return false;
+      const createdMs = Date.parse(str(b["createdAt"]));
+      if (Number.isFinite(createdMs) && now - createdMs > 7 * 24 * 60 * 60 * 1000) return false;
+      return true;
     });
     if (pendingForPhone.length >= 3) {
       await releaseClaim();

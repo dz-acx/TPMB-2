@@ -56,6 +56,7 @@ declare global {
     __TPMB_ICON__?: (name: string, extra?: string) => string;
     __TPMB_SET_SATUSEHAT_SECRET__?: (
       secret: string,
+      environment?: "sandbox" | "production",
     ) => Promise<{ secretSet: boolean; masked: string }>;
     /** Peran dari sesi server; "" pada halaman publik tanpa login. */
     __TPMB_ROLE__?: string;
@@ -913,8 +914,15 @@ export function App() {
       };
       // Semua tindakan sensitif melewati aksi server yang memeriksa sesi
       // dan peran di sana. Klien tidak pernah menyebut perannya sendiri.
-      window.__TPMB_SET_SATUSEHAT_SECRET__ = async (secret: string) => {
-        const res = await api.setSatusehatSecret({ token, secret });
+      window.__TPMB_SET_SATUSEHAT_SECRET__ = async (
+        secret: string,
+        environment?: "sandbox" | "production",
+      ) => {
+        const res = await api.setSatusehatSecret({
+          token,
+          secret,
+          ...(environment ? { environment } : {}),
+        });
         return { secretSet: res.secretSet, masked: res.masked };
       };
       window.__TPMB_SATUSEHAT__ = {

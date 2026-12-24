@@ -1014,20 +1014,31 @@ window.TPMB_TAHAP4 = (function () {
         </div>`;
 
       document.getElementById('ss-env').addEventListener('change', (e) => {
-        document.getElementById('ss-prod-warning').classList.toggle('hidden', e.target.value !== 'production');
+        const nextEnv = e.target.value === 'production' ? 'production' : 'sandbox';
+        document.getElementById('ss-prod-warning').classList.toggle('hidden', nextEnv !== 'production');
+        const nextCfg = ssData && ssData.configs && ssData.configs[nextEnv];
+        if (nextCfg) {
+          document.getElementById('ss-org').value = nextCfg.organizationId || '';
+          document.getElementById('ss-cid').value = nextCfg.clientId || '';
+          document.getElementById('ss-practitioner').value = nextCfg.practitionerIhs || '';
+          document.getElementById('ss-location').value = nextCfg.locationId || '';
+        }
+        const secretEl = document.getElementById('ss-secret');
+        if (secretEl) secretEl.value = '';
       });
       document.getElementById('form-satusehat').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const selectedEnv = document.getElementById('ss-env').value === 'production' ? 'production' : 'sandbox';
         const typedSecret = document.getElementById('ss-secret').value.trim();
         try {
           await window.__TPMB_SATUSEHAT__.saveConfig({
-            environment: document.getElementById('ss-env').value,
+            environment: selectedEnv,
             organizationId: document.getElementById('ss-org').value,
             clientId: document.getElementById('ss-cid').value,
             practitionerIhs: document.getElementById('ss-practitioner').value,
             locationId: document.getElementById('ss-location').value
           });
-          if (typedSecret) await window.__TPMB_SET_SATUSEHAT_SECRET__(typedSecret);
+          if (typedSecret) await window.__TPMB_SET_SATUSEHAT_SECRET__(typedSecret, selectedEnv);
           S.showToast('Konfigurasi SATUSEHAT tersimpan. Belum ada data yang dikirim.', 'success');
           await renderSatusehat();
         } catch (err) {
@@ -1036,13 +1047,14 @@ window.TPMB_TAHAP4 = (function () {
       });
       const delSecret = document.getElementById('btn-delete-secret');
       if (delSecret) delSecret.addEventListener('click', async () => {
+        const selectedEnv = document.getElementById('ss-env').value === 'production' ? 'production' : 'sandbox';
         if (!(await A.confirmAction({
           title: 'Hapus client secret SATUSEHAT?',
           message: 'Secret dihapus dan antrean kembali menunggu kredensial. Catatan klinis dan antreannya tidak hilang.',
           confirmLabel: 'Ya, Hapus Secret'
         }))) return;
         try {
-          await window.__TPMB_SET_SATUSEHAT_SECRET__('');
+          await window.__TPMB_SET_SATUSEHAT_SECRET__('', selectedEnv);
           S.showToast('Client secret SATUSEHAT dihapus.', 'success');
           await renderSatusehat();
         } catch (err) { S.showToast('Secret belum terhapus: ' + err.message, 'danger'); }
@@ -1086,12 +1098,12 @@ window.TPMB_TAHAP4 = (function () {
       if (sendQueue) sendQueue.addEventListener('click', async () => {
         if (!(await A.confirmAction({
           title: `Kirim antrean ke ${envLabel} sekarang?`,
-          message: `Maksimal 20 kunjungan yang antre atau gagal akan dicoba sekarang ke ${envLabel}. Tidak ada jadwal otomatis sesudah ini. ${cfg.environment === 'production' ? 'Periksa lagi bahwa ini memang data resmi TPMB.' : 'Sandbox seharusnya memakai data samaran.'}`,
+          message: `Maksimal 5 kunjungan yang antre atau gagal akan dicoba sekarang ke ${envLabel}. Tidak ada jadwal otomatis sesudah ini. ${cfg.environment === 'production' ? 'Periksa lagi bahwa ini memang data resmi TPMB.' : 'Sandbox seharusnya memakai data samaran.'}`,
           confirmLabel: `Ya, Kirim Antrean ke ${envLabel}`,
           danger: cfg.environment === 'production'
         }))) return;
         sendQueue.disabled = true;
-        await run(() => window.__TPMB_SATUSEHAT__.sendQueue(), (r) => `${r.attempted} dicoba: ${r.sent} terkirim, ${r.failed} gagal, ${r.waiting} menunggu kredensial.`);
+        await run(() => window.__TPMB_SATUSEHAT__.sendQueue(), (r) => `${r.attempted} dicoba: ${r.sent} terkirim, ${r.failed} gagal, ${r.waiting} menunggu kredensial${r.remaining > 0 ? `, ${r.remaining} masih menunggu di antrean.` : '.'}`);
       });
       ssPanel.querySelectorAll('[data-ss-preview]').forEach((b) => b.addEventListener('click', async () => {
         try {
