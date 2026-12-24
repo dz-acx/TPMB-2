@@ -79,21 +79,38 @@ function rateLimited(key: string, max: number, windowMs: number): boolean {
 }
 
 
+async function ensureSettingsTableOnMissing<T>(env: Env, op: () => Promise<T>): Promise<T> {
+  try {
+    return await op();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/no such table:\s*settings/i.test(msg)) {
+      await env.DB.prepare("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)").run();
+      return await op();
+    }
+    throw err;
+  }
+}
+
 function kv(env: Env): sec.Kv {
   return {
     secretKey: env.SATUSEHAT_SECRET_KEY,
     async read(key: string): Promise<string> {
-      const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?")
-        .bind(key)
-        .first<{ value: string }>();
-      return row?.value ?? "";
+      return ensureSettingsTableOnMissing(env, async () => {
+        const row = await env.DB.prepare("SELECT value FROM settings WHERE key = ?")
+          .bind(key)
+          .first<{ value: string }>();
+        return row?.value ?? "";
+      });
     },
     async write(key: string, value: string): Promise<void> {
-      await env.DB.prepare(
-        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      )
-        .bind(key, value)
-        .run();
+      return ensureSettingsTableOnMissing(env, async () => {
+        await env.DB.prepare(
+          "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )
+          .bind(key, value)
+          .run();
+      });
     },
     // Klaim bersyarat atomik di D1: tulis hanya bila nilai lama persis
     // seperti yang dibaca. Inilah yang membuat rebut slot booking
@@ -103,19 +120,21 @@ function kv(env: Env): sec.Kv {
     // baris yang belum ada sama sekali (simpan pertama): sisipkan
     // hanya bila baris belum ada atau masih kosong.
     async writeIfUnchanged(key: string, expected: string, value: string): Promise<boolean> {
-      const res = expected === ""
-        ? await env.DB.prepare(
-            "INSERT INTO settings (key, value) VALUES (?, ?) " +
-              "ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value = ''",
-          )
-            .bind(key, value)
-            .run()
-        : await env.DB.prepare(
-            "UPDATE settings SET value = ? WHERE key = ? AND value = ?",
-          )
-            .bind(value, key, expected)
-            .run();
-      return (res.meta?.changes ?? 0) === 1;
+      return ensureSettingsTableOnMissing(env, async () => {
+        const res = expected === ""
+          ? await env.DB.prepare(
+              "INSERT INTO settings (key, value) VALUES (?, ?) " +
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value = ''",
+            )
+              .bind(key, value)
+              .run()
+          : await env.DB.prepare(
+              "UPDATE settings SET value = ? WHERE key = ? AND value = ?",
+            )
+              .bind(value, key, expected)
+              .run();
+        return (res.meta?.changes ?? 0) === 1;
+      });
     },
     // Tahap 3: banyak kunci satu transaksi D1 batch().
     async writeBatch(pairs: [string, string][]): Promise<void> {
@@ -123,11 +142,13 @@ function kv(env: Env): sec.Kv {
         for (const [key, value] of pairs) await this.write(key, value);
         return;
       }
-      await env.DB.batch(pairs.map(([key, value]) =>
-        env.DB.prepare(
-          "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        ).bind(key, value),
-      ));
+      return ensureSettingsTableOnMissing(env, async () => {
+        await env.DB.batch(pairs.map(([key, value]) =>
+          env.DB.prepare(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+          ).bind(key, value),
+        ));
+      });
     },
     // Klaim bersyarat banyak kunci satu transaksi, semua-atau-
     // tidak-sama-sekali: pernyataan gerbang pertama hanya menulis
@@ -170,6 +191,7 @@ function kv(env: Env): sec.Kv {
         }
         return true;
       }
+      return ensureSettingsTableOnMissing(env, async () => {
       // Baris expected kosong dibuat dulu sebagai baris "" (sisip
       // hanya bila belum ada/kosong) supaya syarat gerbang seragam
       // EXISTS(key, expected) untuk semua kunci, termasuk potongan
@@ -236,6 +258,7 @@ function kv(env: Env): sec.Kv {
       ];
       const results = await env.DB.batch(stmts);
       return results.every((r) => (r.meta?.changes ?? 0) === 1);
+      });
     },
   };
 }

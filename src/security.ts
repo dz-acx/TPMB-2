@@ -4307,7 +4307,20 @@ function enforceSoapWellnessRules(
       }
       continue;
     }
-    const dispensedDay = str(rx["dispensedAt"]).slice(0, 10);
+    const witaDateOf = (raw: string): string => {
+      const trimmed = raw.trim();
+      if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+        return isValidDate(trimmed) ? trimmed : "";
+      }
+      if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+        if (!isValidDate(trimmed.slice(0, 10))) return "";
+        const d = new Date(trimmed);
+        if (Number.isNaN(d.getTime())) return "";
+        return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Makassar" }).format(d);
+      }
+      return "";
+    };
+    const dispensedDay = witaDateOf(str(rx["dispensedAt"]));
     if (!isValidDate(dispensedDay) || dispensedDay < str(rx["date"])
       || daysBetween(today, dispensedDay) > 1) {
       throw new Error("Simpan ditolak: tanggal penyerahan e-resep tidak masuk akal.");

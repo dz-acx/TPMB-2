@@ -10,10 +10,21 @@
 
   // ==================== 1. WORKSTATION PEMERIKSAAN TERPADU (SOAP) ====================
   let wsRxItems = [];
+  let wsRxPatientId = '';
+  if (A.onPatientChange) {
+    A.onPatientChange(() => {
+      wsRxItems = [];
+      partografRows = [];
+    });
+  }
 
   A.registerModule('workstation', (el) => {
     const st = S.getState();
     const pid = A.getSelectedPatientId();
+    if (pid !== wsRxPatientId) {
+      wsRxItems = [];
+      wsRxPatientId = pid;
+    }
     const patient = S.getPatient(pid);
     const patVisits = st.visits.filter((v) => v.patientId === pid);
 
@@ -102,7 +113,7 @@
               </div>
               <div class="form-group">
                 <label for="rx-qty">Jumlah</label>
-                <input type="number" id="rx-qty" min="1" required value="" placeholder="-" />
+                <input type="number" id="rx-qty" min="1" value="" placeholder="-" />
               </div>
               <div class="form-group u-form-foot">
                 <input type="hidden" id="rx-price" value="0" />
@@ -621,10 +632,15 @@
 
   // ==================== 3. PERSALINAN + PARTOGRAF ====================
   let partografRows = [];
+  let partografPatientId = '';
 
   A.registerModule('persalinan', (el) => {
     const st = S.getState();
     const pid = A.getSelectedPatientId();
+    if (pid !== partografPatientId) {
+      partografRows = [];
+      partografPatientId = pid;
+    }
     const patient = S.getPatient(pid);
     const records = st.deliveries.filter((r) => r.patientId === pid);
 

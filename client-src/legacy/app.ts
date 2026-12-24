@@ -80,8 +80,17 @@ window.TPMB_APP = (function () {
     return selectedPatientId;
   }
 
+  const patientChangeListeners = [];
+
+  function onPatientChange(fn) {
+    if (typeof fn === 'function') patientChangeListeners.push(fn);
+  }
+
   function setSelectedPatientId(id) {
-    selectedPatientId = id || '';
+    const next = id || '';
+    if (next === selectedPatientId) return;
+    selectedPatientId = next;
+    patientChangeListeners.forEach((fn) => { try { fn(selectedPatientId); } catch (e) {} });
   }
 
   function navigate(tab, patientId) {
@@ -89,7 +98,7 @@ window.TPMB_APP = (function () {
       S.showToast('Akses ditolak: Asisten tidak dapat membuka Pengaturan.', 'danger');
       return;
     }
-    if (patientId !== undefined) selectedPatientId = patientId;
+    if (patientId !== undefined) setSelectedPatientId(patientId);
     activeTab = tab;
     document.querySelectorAll('.nav-item').forEach((btn) => {
       const isActive = btn.dataset.tab === tab;
@@ -783,7 +792,7 @@ window.TPMB_APP = (function () {
       labelClass: 'patient-select-label',
       selectedId: selectedPatientId,
       onSelect: (patientId) => {
-        selectedPatientId = patientId;
+        setSelectedPatientId(patientId);
         if (typeof onChangeCallback === 'function') onChangeCallback(selectedPatientId);
         else renderCurrent();
       }
@@ -1049,11 +1058,14 @@ window.TPMB_APP = (function () {
               <tbody>
                 ${hplSoon.slice(0, 8).map(({ record: r, patient: p }) => {
                   const due = dueLabel(r.hpl);
+                  const ksprGrp = String(r.ksprGroup || '').toUpperCase();
+                  const ksprScore = Number(r.ksprScore);
+                  const ksprDanger = ksprGrp.includes('KRST') || ksprGrp.includes('KRT') || ksprGrp.includes('SANGAT') || ksprGrp.includes('TINGGI') || (r.ksprScore !== '' && r.ksprScore !== null && r.ksprScore !== undefined && Number.isFinite(ksprScore) && ksprScore >= 6);
                   return `<tr>
                     <td><strong>${escapeHtml(p.name)}</strong><br/><span class="text-muted">${escapeHtml(p.noRM || '')}${p.phone ? ' • ' + escapeHtml(p.phone) : ''}</span></td>
                     <td><strong>${S.formatDateID(r.hpl)}</strong><br/><span class="badge ${due.cls}">${daysFromToday(r.hpl) < 0 ? 'Lewat HPL ' + (-daysFromToday(r.hpl)) + ' hari' : due.text}</span></td>
                     <td>${S.formatDateID(r.date)}${r.visitLabel ? '<br/><span class="text-muted">' + escapeHtml(r.visitLabel) + '</span>' : ''}</td>
-                    <td>${r.ksprGroup ? `<span class="badge ${String(r.ksprGroup).toLowerCase().includes('tinggi') || String(r.ksprGroup).toLowerCase().includes('sangat') ? 'badge-danger' : 'badge-muted'}">KSPR ${escapeHtml(r.ksprScore ?? '')} · ${escapeHtml(r.ksprGroup)}</span>` : '<span class="text-muted">-</span>'}</td>
+                    <td>${r.ksprGroup ? `<span class="badge ${ksprDanger ? 'badge-danger' : 'badge-muted'}">KSPR ${escapeHtml(r.ksprScore ?? '')} · ${escapeHtml(r.ksprGroup)}</span>` : '<span class="text-muted">-</span>'}</td>
                     <td class="flex gap-8 flex-wrap">
                       <button class="btn btn-sm btn-secondary" data-tpmb-act="navigate" data-tpmb-a1="anc" data-tpmb-a2="${escapeHtml(p.id)}">ANC</button>
                       ${p.phone ? `<a class="btn btn-sm btn-wa" target="_blank" rel="noopener noreferrer" href="${S.buildWaLink(p.phone, `Halo Ibu ${p.name}, taksiran persalinan Ibu di ${st.settings.practiceName} sekitar ${S.formatDateID(r.hpl)}. Silakan kontrol dan siapkan perlengkapan persalinan, dan segera datang bila ada tanda persalinan. Terima kasih.`)}">Kirim WA</a>` : ''}
@@ -1580,7 +1592,7 @@ window.TPMB_APP = (function () {
       st.patients.unshift(newP);
       S.addAuditLog('Pasien', 'Tambah', `${newP.noRM} · ${newP.name}`);
       S.saveState();
-      selectedPatientId = newP.id;
+      setSelectedPatientId(newP.id);
       S.showToast(`Pasien ${newP.name} tersimpan (${noRM}).`, 'success');
       renderCurrent();
     });
@@ -1620,7 +1632,7 @@ window.TPMB_APP = (function () {
     pat.archived = true;
     pat.archiveReason = reason;
     pat.archivedAt = new Date().toISOString();
-    if (selectedPatientId === id) selectedPatientId = '';
+    if (selectedPatientId === id) setSelectedPatientId('');
     S.addAuditLog('Pasien', 'Arsipkan', `${pat.noRM} · ${pat.name}: ${reason}`);
     S.saveState();
     S.showToast(`Pasien ${pat.name} diarsipkan. Riwayatnya tetap tersimpan.`, 'success');
@@ -2476,7 +2488,7 @@ window.TPMB_APP = (function () {
       details.push({ name: it.name, qty: it.qty, deducted: res.deducted, batches: res.batchesUsed });
     });
     rx.status = 'diserahkan';
-    rx.dispensedAt = new Date().toISOString();
+    rx.dispensedAt = `${S.todayISO()}T${S.nowTime()}:00+08:00`;
     rx.dispensedDetail = details;
     S.addAuditLog('Farmasi', 'Serahkan E-Resep (FEFO)', `${p ? p.name : '-'}: ${details.map((d) => `${d.name} (${d.deducted} dari ${d.batches.map((b) => b.batchNumber).join(',')})`).join(', ')}`);
     S.saveState();
@@ -3993,6 +4005,7 @@ window.TPMB_APP = (function () {
     renderPatientSearchField,
     getSelectedPatientId,
     setSelectedPatientId,
+    onPatientChange,
     openModal,
     closeModal,
     confirmAction,
