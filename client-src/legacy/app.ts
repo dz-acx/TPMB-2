@@ -2041,10 +2041,10 @@ window.TPMB_APP = (function () {
               <label for="b-name">Pilih Obat dari Katalog (Data Induk) *</label>
               <input type="text" id="b-name" required placeholder="Ketik untuk mencari obat di katalog…" autocomplete="off" />
               <div id="b-name-dropdown" class="autocomplete-list hidden"></div>
-              <div class="flex gap-8 mt-8 u-align-center">
+              ${S.isBidan() ? `<div class="flex gap-8 mt-8 u-align-center">
                 <span class="text-muted">Tidak ada di katalog?</span>
                 <button type="button" class="btn btn-sm btn-secondary" id="btn-quick-add-drug-batch">+ Tambah obat baru ke katalog</button>
-              </div>
+              </div>` : ''}
             </div>
             <div class="form-group">
               <label for="b-cat">Kategori</label>
@@ -2305,7 +2305,7 @@ window.TPMB_APP = (function () {
         // Obat yang diketik tapi belum ada di katalog otomatis disimpan
         // sebagai data induk, supaya sekali jalan tetap bisa masuk.
         const isNewDrug = !S.findDrugByName(name);
-        if (isNewDrug) {
+        if (isNewDrug && S.isBidan()) {
           S.ensureDrugInCatalog({ name, form: unitVal, category: catVal, defaultPrice: priceVal });
         }
         const newBatchId = S.uid('bat');
@@ -2616,7 +2616,7 @@ window.TPMB_APP = (function () {
               <label for="inv-drug-name">Obat, dari Katalog Obat / Stok</label>
               <input type="text" id="inv-drug-name" placeholder="Ketik untuk mencari obat…" autocomplete="off" />
               <div id="inv-drug-dropdown" class="autocomplete-list hidden"></div>
-              <button type="button" class="btn btn-sm btn-secondary mt-8" id="btn-quick-add-drug-kasir">+ Tambah obat baru ke katalog</button>
+              ${S.isBidan() ? '<button type="button" class="btn btn-sm btn-secondary mt-8" id="btn-quick-add-drug-kasir">+ Tambah obat baru ke katalog</button>' : ''}
             </div>
           </div>
           <div class="grid-4">
@@ -3125,9 +3125,9 @@ window.TPMB_APP = (function () {
     let total = 0;
     openPaid.forEach((inv) => {
       const amt = Number(inv.paidAmount || inv.total || 0);
-      const m = inv.method || 'Tunai';
+      const m = (inv.method || '').trim();
       if (['Tunai', 'QRIS', 'Transfer'].includes(m)) byMethod[m] += amt;
-      else { byMethod.Lainnya += amt; unknown.add(m); }
+      else { byMethod.Lainnya += amt; unknown.add(m || 'Tanpa metode'); }
       total += amt;
     });
     const unknownMethods = Array.from(unknown).join(', ');
@@ -3861,6 +3861,7 @@ window.TPMB_APP = (function () {
 
   // Jalan pintas "tambah obat baru ke katalog" dari formulir mana pun.
   function openQuickAddDrugModal(prefillName, onAdded) {
+    if (!guardBidanAction('menambah obat baru ke katalog')) return;
     const forms = (R.DRUG_FORMS || ['tablet', 'kapsul', 'sirup', 'vial', 'ampul', 'strip', 'set', 'pcs']);
     openModal('Tambah Obat Baru ke Katalog (Data Induk)', `
       <p class="text-muted mb-12">Obat yang ditambah di sini langsung tersimpan sebagai Data Induk dan muncul di semua dropdown obat (Farmasi, E-Resep, Kasir).</p>

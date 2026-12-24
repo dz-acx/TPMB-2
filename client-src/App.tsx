@@ -797,6 +797,7 @@ export function App() {
       role: "bidan" | "asisten";
     }) => {
       let cache: string | null = initial.stateJson ? initial.stateJson : null;
+      let lastConfirmedJson: string | null = cache;
       let version = initial.version;
       // Sidik isi yang dimuat layar ini; tiap simpan menyebutnya
       // supaya simpan bersamaan dari layar lain tidak tertimpa.
@@ -836,6 +837,7 @@ export function App() {
               });
               version = res.version;
               if (typeof res.stateHash === "string") stateHash = res.stateHash;
+              lastConfirmedJson = snapshot;
               failed = false;
               setSaveConflict(false);
               setSaveMessage("");
@@ -850,14 +852,37 @@ export function App() {
                 );
               }
             } catch (err) {
-              // State terbaru tetap dipegang. Pesan server ditampilkan apa
-              // adanya: konflik versi, penolakan peran, dan kegagalan
-              // koneksi tidak boleh terlihat sama.
-              pendingJson = pendingJson ?? snapshot;
-              failed = true;
+              // State terbaru tetap dipegang kecuali penolakan validasi 400:
+              // untuk 400 (bukan sesi/batas laju), gulir balik ke state terkonfirmasi
+              // terakhir agar layar tidak terus terjebak mengirim snapshot rusak.
               const message = err instanceof Error ? err.message : "";
               const errCode = (err as { code?: string; status?: number } | null)?.code;
               const errStatus = (err as { code?: string; status?: number } | null)?.status;
+              const isValidationReject =
+                errStatus === 400 &&
+                !message.includes("Sesi tidak berlaku") &&
+                !message.includes("Terlalu banyak");
+              if (isValidationReject && lastConfirmedJson !== null) {
+                cache = lastConfirmedJson;
+                pendingJson = null;
+                failed = false;
+                setSaveConflict(false);
+                setSaveMessage(message);
+                queuedSuccessToasts = [];
+                setBannerDismissed(false);
+                inFlight = null;
+                publish();
+                const w = window as unknown as {
+                  TPMB_STORE?: { showToast?: (m: string, t?: string) => void; reloadFromStorage?: () => void };
+                  TPMB_APP?: { renderCurrent?: () => void };
+                };
+                w.TPMB_STORE?.showToast?.(message || "Perubahan ditolak karena data tidak valid.", "danger");
+                w.TPMB_STORE?.reloadFromStorage?.();
+                w.TPMB_APP?.renderCurrent?.();
+                return false;
+              }
+              pendingJson = pendingJson ?? snapshot;
+              failed = true;
               setSaveConflict(
                 errCode === "KONFLIK_VERSI" || errStatus === 409 || message.includes("KONFLIK_VERSI"),
               );

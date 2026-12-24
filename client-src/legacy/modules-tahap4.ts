@@ -789,7 +789,7 @@ window.TPMB_TAHAP4 = (function () {
             </div>
             <div class="form-group">
               <label for="bp-amt">Nominal Klaim (Rp) *</label>
-              <input type="number" id="bp-amt" required min="0" ${S.isBidan() ? '' : 'max="2000000"'} value="" placeholder="-" />
+              <input type="number" id="bp-amt" required min="1" ${S.isBidan() ? '' : 'max="2000000"'} value="" placeholder="-" />
             </div>
             <div class="form-group">
               <label for="bp-sep">No. Kartu BPJS / SEP</label>
@@ -823,6 +823,9 @@ window.TPMB_TAHAP4 = (function () {
               <tbody>
                 ${st.bpjsClaims.map((c) => {
                   const p = S.getPatient(c.patientId);
+                  const bpTransitions = S.isBidan()
+                    ? ({ Dicatat: ['Dicatat', 'Diajukan', 'Disetujui', 'Ditolak'], Diajukan: ['Diajukan', 'Disetujui', 'Ditolak'], Ditolak: ['Ditolak', 'Diajukan'], Disetujui: ['Disetujui'] }[c.status] || [c.status])
+                    : (c.status === 'Dicatat' ? ['Dicatat', 'Diajukan'] : [c.status]);
                   return `<tr>
                     <td>${S.formatDateID(c.date)}</td>
                     <td>${p ? `<strong>${esc(p.name)}</strong><br/><span class="text-muted">${esc(p.noRM)}</span>` : '-'}</td>
@@ -830,11 +833,8 @@ window.TPMB_TAHAP4 = (function () {
                     <td>${esc(c.bpjsNumber || '-')}</td>
                     <td>${S.isBidan() ? S.formatRupiah(c.amount) : 'Terbatas'}</td>
                     <td>
-                      <select class="bp-status-sel u-auto" data-id="${esc(c.id)}" aria-label="Status klaim BPJS ${esc(p ? p.name : c.serviceType)}">
-                        <option value="Dicatat" ${c.status === 'Dicatat' ? 'selected' : ''}>Dicatat</option>
-                        <option value="Diajukan" ${c.status === 'Diajukan' ? 'selected' : ''}>Diajukan</option>
-                        ${S.isBidan() || c.status === 'Disetujui' ? `<option value="Disetujui" ${c.status === 'Disetujui' ? 'selected' : ''}>Disetujui</option>` : ''}
-                        ${S.isBidan() || c.status === 'Ditolak' ? `<option value="Ditolak" ${c.status === 'Ditolak' ? 'selected' : ''}>Ditolak</option>` : ''}
+                      <select class="bp-status-sel u-auto" data-id="${esc(c.id)}" ${bpTransitions.length <= 1 ? 'disabled' : ''} aria-label="Status klaim BPJS ${esc(p ? p.name : c.serviceType)}">
+                        ${bpTransitions.map((opt) => `<option value="${esc(opt)}" ${c.status === opt ? 'selected' : ''}>${esc(opt)}</option>`).join('')}
                       </select>
                     </td>
                     <td>
@@ -1152,15 +1152,37 @@ window.TPMB_TAHAP4 = (function () {
       e.preventDefault();
       const patId = document.getElementById('bp-pat').value;
       const p = S.getPatient(patId);
+      const bpDate = document.getElementById('bp-date').value;
+      const bpSvc = document.getElementById('bp-svc').value;
+      if (!p) { S.showToast('Pilih pasien terlebih dahulu.', 'danger'); return; }
+      if (!bpDate || bpDate > S.todayISO()) { S.showToast('Tanggal pelayanan klaim BPJS wajib sah dan tidak di masa depan.', 'danger'); return; }
       if (!document.getElementById('bp-amt').value.trim()) { S.showToast('Nominal klaim wajib diisi.', 'danger'); return; }
       const bpAmount = Number(document.getElementById('bp-amt').value);
+      const maxAmt = S.isBidan() ? 100_000_000 : 2_000_000;
+      if (!Number.isFinite(bpAmount) || bpAmount <= 0) {
+        S.showToast('Nominal klaim BPJS wajib angka lebih dari 0.', 'danger');
+        return;
+      }
+      if (bpAmount > maxAmt) {
+        S.showToast(
+          S.isBidan()
+            ? 'Nominal klaim BPJS melebihi batas wajar Rp100.000.000.'
+            : 'Nominal klaim BPJS oleh Asisten maksimal Rp2.000.000.',
+          'danger'
+        );
+        return;
+      }
       const badBp = S.validateQtyPrice({ price: bpAmount, priceLabel: 'Nominal klaim' });
       if (badBp) { S.showToast(badBp, 'danger'); return; }
+      if (st.bpjsClaims.some((c) => c.patientId === patId && c.date === bpDate && c.serviceType === bpSvc)) {
+        S.showToast('Klaim BPJS pasien, tanggal, dan jenis pelayanan yang sama sudah tercatat.', 'danger');
+        return;
+      }
       const claim = {
         id: S.uid('bpjs'),
         patientId: patId,
-        date: document.getElementById('bp-date').value,
-        serviceType: document.getElementById('bp-svc').value,
+        date: bpDate,
+        serviceType: bpSvc,
         amount: bpAmount,
         bpjsNumber: document.getElementById('bp-sep').value.trim() || (p ? p.bpjsNumber || '' : ''),
         status: document.getElementById('bp-status').value,
@@ -1182,6 +1204,7 @@ window.TPMB_TAHAP4 = (function () {
           S.addAuditLog('Bridging BPJS', 'Ubah Status', `${c.serviceType} -> ${c.status}`);
           S.saveState();
           S.showToast(`Status klaim diubah menjadi ${c.status}.`);
+          A.renderCurrent();
         }
       });
     });
