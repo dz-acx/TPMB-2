@@ -449,8 +449,8 @@ window.TPMB_TAHAP4 = (function () {
       dlBtn.addEventListener('click', () => {
         S.downloadCSV(
           'Template_Impor_Pasien_TPMB.csv',
-          ['Nama', 'NIK', 'TanggalLahir', 'Alamat', 'NoHP', 'GolonganDarah'],
-          [['Contoh Samaran', '0000000000000000', '1995-01-10', 'Alamat Contoh Samaran', '080000000000', 'O']]
+          ['Nama', 'NIK', 'TanggalLahir', 'JenisKelamin', 'Alamat', 'NoHP', 'GolonganDarah'],
+          [['Contoh Samaran', '0000000000000000', '1995-01-10', 'P', 'Alamat Contoh Samaran', '080000000000', 'O']]
         );
       });
     }
@@ -477,6 +477,7 @@ window.TPMB_TAHAP4 = (function () {
           const idxName = normH.indexOf('nama');
           const idxNik = normH.indexOf('nik');
           const idxDob = normH.indexOf('tanggallahir');
+          const idxSex = normH.findIndex((h) => ['jeniskelamin', 'jk', 'sex', 'kelamin'].includes(h));
           const idxAddr = normH.indexOf('alamat');
           const idxPhone = normH.indexOf('nohp');
           const idxBlood = normH.indexOf('golongandarah');
@@ -487,16 +488,26 @@ window.TPMB_TAHAP4 = (function () {
           }
 
           const st = S.getState();
-          const existingNiks = new Set(st.patients.map((p) => (p.nik || '').trim()).filter(Boolean));
+          const existingNiks = new Set(st.patients.map((p) => String(p.nik || '').replace(/[\s.]/g, '')).filter(Boolean));
           let successCount = 0;
           const failedRows = [];
 
           parsed.rows.forEach((row) => {
             const c = row.cells;
             const name = (c[idxName] || '').trim();
-            const nik = idxNik >= 0 ? (c[idxNik] || '').trim() : '';
+            const nik = idxNik >= 0 ? String(c[idxNik] || '').replace(/[\s.]/g, '') : '';
             const rawDob = idxDob >= 0 ? (c[idxDob] || '').trim() : '';
             const dob = normalizeCsvDate(rawDob);
+            const rawSex = idxSex >= 0 ? String(c[idxSex] || '').trim().toUpperCase().replace(/[^A-Z]/g, '') : '';
+            let sex = 'P';
+            if (rawSex === '' || rawSex === 'P' || rawSex === 'PEREMPUAN' || rawSex === 'WANITA') {
+              sex = 'P';
+            } else if (rawSex === 'L' || rawSex === 'LAKI' || rawSex === 'LAKILAKI') {
+              sex = 'L';
+            } else {
+              failedRows.push({ line: row.lineNumber, name: name || '(kosong)', reason: `JenisKelamin tidak valid ("${c[idxSex]}")` });
+              return;
+            }
             const address = idxAddr >= 0 ? (c[idxAddr] || '').trim() : '';
             const phone = idxPhone >= 0 ? (c[idxPhone] || '').trim() : '';
             const bloodType = idxBlood >= 0 ? (c[idxBlood] || '').trim().toUpperCase() : '';
@@ -526,7 +537,7 @@ window.TPMB_TAHAP4 = (function () {
               name,
               nik,
               dob,
-              sex: 'P',
+              sex,
               phone,
               bloodType,
               category: 'Umum',

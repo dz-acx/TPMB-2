@@ -1289,7 +1289,7 @@ const CLIENT_AUDIT_PAIRS = new Set([
   "Kasir|Koreksi Tagihan Lunas", "Kasir|Tutup Shift",
   "Lab PMB|Tambah", "Lab PMB|Tambah Cepat",
   "Pasien|Aktifkan Lagi", "Pasien|Arsipkan", "Pasien|Impor CSV",
-  "Pasien|Tambah",
+  "Pasien|Tambah", "Pasien|Ubah",
   "Pengaturan|Ekspor Cadangan", "Pengaturan|Hapus Gambar",
   "Pengaturan|Hapus Tarif", "Pengaturan|Pulihkan Cadangan",
   "Pengaturan|Ubah Identitas", "Pengaturan|Unggah Gambar",
